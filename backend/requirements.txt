@@ -10,6 +10,7 @@ python-multipart>=0.0.12
 # Database & ORM
 sqlalchemy>=2.0.35
 aiosqlite>=0.20.0
+psycopg[binary]>=3.2.0
 psycopg2-binary>=2.9.9
 
 # Authentication & Security
