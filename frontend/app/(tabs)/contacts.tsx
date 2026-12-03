@@ -832,13 +832,6 @@ export default function ContactsScreen() {
                 {/* Actions */}
                 <View style={styles.modalActions}>
                   <Button
-                    title="Cancel"
-                    variant="outline"
-                    onPress={() => setModalVisible(false)}
-                    disabled={isSubmitting}
-                    style={styles.modalActionBtn}
-                  />
-                  <Button
                     title={
                       isSubmitting
                         ? 'Saving...'
@@ -854,6 +847,13 @@ export default function ContactsScreen() {
                         <ActivityIndicator size="small" color={Colors.white} />
                       ) : undefined
                     }
+                    style={styles.modalActionBtn}
+                  />
+                  <Button
+                    title="Cancel"
+                    variant="outline"
+                    onPress={() => setModalVisible(false)}
+                    disabled={isSubmitting}
                     style={styles.modalActionBtn}
                   />
                 </View>
@@ -1318,15 +1318,19 @@ const styles = StyleSheet.create({
   },
 
   modalActions: {
-    flexDirection: 'row',
+    width: '100%',
+    flexDirection: 'column',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   modalActionBtn: {
-    flex: 1,
+    width: '100%',
+    flexDirection: 'row',
     alignSelf: 'center',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 14,
   },
 });

@@ -452,7 +452,7 @@ export const EmergencyPlanSection: React.FC<EmergencyPlanSectionProps> = ({
                 }}
                 icon={<Ionicons name="settings-outline" size={16} color={Colors.white} />}
                 textStyle={{ color: Colors.white }}
-                style={{ marginTop: 12 }}
+                style={{ width: '100%', marginTop: 12 }}
               />
             </View>
           </SafeAreaView>

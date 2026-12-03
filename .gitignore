@@ -104,3 +104,4 @@ frontend/*.tsbuildinfo
 *.tsbuildinfo
 backend/.env
 frontend/.env
+.neon

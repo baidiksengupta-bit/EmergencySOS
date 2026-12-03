@@ -647,15 +647,15 @@ export default function SettingsScreen() {
 
                 <View style={styles.modalActions}>
                   <Button
-                    title="Cancel"
-                    variant="outline"
-                    onPress={() => setIsEditProfileModalOpen(false)}
-                    style={styles.modalActionBtn}
-                  />
-                  <Button
                     title="Save Profile"
                     variant="danger"
                     onPress={handleSaveProfile}
+                    style={styles.modalActionBtn}
+                  />
+                  <Button
+                    title="Cancel"
+                    variant="outline"
+                    onPress={() => setIsEditProfileModalOpen(false)}
                     style={styles.modalActionBtn}
                   />
                 </View>
@@ -1228,16 +1228,20 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   modalActions: {
-    flexDirection: 'row',
+    width: '100%',
+    flexDirection: 'column',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     marginTop: 8,
   },
   modalActionBtn: {
-    flex: 1,
+    width: '100%',
+    flexDirection: 'row',
     alignSelf: 'center',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 14,
   },
 });

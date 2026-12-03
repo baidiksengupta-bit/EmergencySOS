@@ -1215,13 +1215,14 @@ export default function LocationScreen() {
                     size="md"
                     onPress={handleConfirmPermissionRequest}
                     icon={<Ionicons name="checkmark-circle" size={18} color={Colors.white} />}
-                    style={{ marginBottom: 10 }}
+                    style={{ width: '100%', marginBottom: 10 }}
                   />
                   <Button
                     title="Cancel"
                     variant="outline"
                     size="md"
                     onPress={() => setShowPermissionModal(false)}
+                    style={{ width: '100%' }}
                   />
                 </View>
               </View>

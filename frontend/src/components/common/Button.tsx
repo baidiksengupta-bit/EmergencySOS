@@ -112,7 +112,13 @@ export const Button: React.FC<ButtonProps> = ({
       ) : (
         <View style={styles.content}>
           {icon && <View style={styles.iconContainer}>{icon}</View>}
-          <Text style={[styles.textBase, getTextStyle(), textStyle]}>{title}</Text>
+          <Text
+            style={[styles.textBase, getTextStyle(), textStyle]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {title}
+          </Text>
         </View>
       )}
     </TouchableOpacity>
@@ -138,6 +144,8 @@ const styles = StyleSheet.create({
   textBase: {
     fontWeight: '700',
     letterSpacing: 0.3,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   // Sizes
   sizeSm: {
@@ -146,7 +154,7 @@ const styles = StyleSheet.create({
   },
   sizeMd: {
     paddingVertical: 14,
-    paddingHorizontal: 20,
+    paddingHorizontal: 24,
   },
   sizeLg: {
     paddingVertical: 18,
