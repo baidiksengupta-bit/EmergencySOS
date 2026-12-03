@@ -1,7 +1,157 @@
 import * as Location from 'expo-location';
-import { LocationCoordinates, LocationStatus } from '../types';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Linking } from 'react-native';
+import { LocationCoordinates } from '../types';
+import { NearbyEmergencyService } from './api';
+
+export const STORAGE_LAST_KNOWN_COORDS = '@emergencysos_last_known_location';
+
+/**
+ * Computes straight-line Haversine distance in kilometers between two coordinates.
+ */
+export function haversineDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371; // Earth radius in km
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+/**
+ * Formats distance as "XXX m away" under 1 km, or "X.X km away" at 1 km+.
+ */
+export function formatDistanceAway(distanceKm: number): string {
+  if (!Number.isFinite(distanceKm) || distanceKm < 0) return 'Distance unknown';
+  if (distanceKm < 1) {
+    return `${Math.round(distanceKm * 1000)} m away`;
+  }
+  return `${distanceKm.toFixed(1)} km away`;
+}
 
 export const locationService = {
+  /**
+   * Load last cached coordinates from AsyncStorage for instant map/screen render.
+   */
+  getCachedCoordinates: async (): Promise<LocationCoordinates | null> => {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_LAST_KNOWN_COORDS);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed.latitude === 'number' &&
+        typeof parsed.longitude === 'number'
+      ) {
+        return parsed as LocationCoordinates;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Persist latest known coordinates to AsyncStorage.
+   */
+  saveCachedCoordinates: async (coords: LocationCoordinates): Promise<void> => {
+    try {
+      await AsyncStorage.setItem(STORAGE_LAST_KNOWN_COORDS, JSON.stringify(coords));
+    } catch {
+      // Ignore storage write error
+    }
+  },
+
+  /**
+   * Query free OpenStreetMap Overpass API for police stations within 5km,
+   * compute Haversine distances, and return the closest station + sorted list.
+   */
+  fetchNearestPoliceStation: async (
+    lat: number,
+    lon: number
+  ): Promise<{
+    nearest: NearbyEmergencyService | null;
+    stations: NearbyEmergencyService[];
+  }> => {
+    try {
+      const overpassQuery = `[out:json][timeout:10]; nwr["amenity"="police"](around:5000,${lat},${lon}); out center 5;`;
+
+      const response = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'EmergencySOS/1.0 (Emergency Response App; contact: help@emergencysos.org)',
+        },
+        body: `data=${encodeURIComponent(overpassQuery)}`,
+      });
+
+      if (!response.ok) {
+        return { nearest: null, stations: [] };
+      }
+
+      const data = await response.json();
+      const elements = Array.isArray(data?.elements) ? data.elements : [];
+
+      const stations: NearbyEmergencyService[] = elements
+        .map((elem: any) => {
+          const stationLat = elem.lat ?? elem.center?.lat;
+          const stationLon = elem.lon ?? elem.center?.lon;
+          if (stationLat == null || stationLon == null) return null;
+
+          const tags = elem.tags || {};
+          const name = tags.name || tags['name:en'] || 'Police Station';
+          const addrParts = [
+            tags['addr:housenumber'],
+            tags['addr:street'],
+            tags['addr:city'] || tags['addr:suburb'],
+          ].filter(Boolean);
+          const address = addrParts.length > 0 ? addrParts.join(', ') : tags['addr:full'] || null;
+          const distanceKm = haversineDistanceKm(lat, lon, stationLat, stationLon);
+
+          return {
+            id: `osm-${elem.type || 'nwr'}-${elem.id}`,
+            name,
+            category: 'police' as const,
+            latitude: stationLat,
+            longitude: stationLon,
+            distance_km: parseFloat(distanceKm.toFixed(3)),
+            address,
+          };
+        })
+        .filter((item: NearbyEmergencyService | null): item is NearbyEmergencyService => item !== null)
+        .sort((a: NearbyEmergencyService, b: NearbyEmergencyService) => a.distance_km - b.distance_km);
+
+      return {
+        nearest: stations.length > 0 ? stations[0] : null,
+        stations,
+      };
+    } catch (err) {
+      console.warn('[locationService] Overpass nearest police query failed:', err);
+      return { nearest: null, stations: [] };
+    }
+  },
+
+  /**
+   * Open Google Maps turn-by-turn directions directly to a facility.
+   */
+  openGoogleMapsDirections: async (stationLat: number, stationLon: number): Promise<void> => {
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${stationLat},${stationLon}`;
+    try {
+      await Linking.openURL(url);
+    } catch (err) {
+      console.warn('[locationService] Failed to open Google Maps directions:', err);
+    }
+  },
   /**
    * Check current foreground location permission status without prompting.
    */
@@ -227,13 +377,13 @@ export const locationService = {
       };
     }
 
-    // 3. Capture high-accuracy fix with timeout fallback
+    // 3. Capture balanced-accuracy fix (using last known if current fails), and cache it
     try {
       const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Highest,
+        accuracy: Location.Accuracy.Balanced,
       });
 
-      let streetAddress = 'Market St & 5th Ave, San Francisco, CA';
+      let streetAddress = `${position.coords.latitude.toFixed(5)}° N, ${Math.abs(position.coords.longitude).toFixed(5)}° W`;
       try {
         const [place] = await Location.reverseGeocodeAsync({
           latitude: position.coords.latitude,
@@ -246,29 +396,33 @@ export const locationService = {
             place.city || place.subregion,
             place.region,
           ].filter(Boolean);
-          streetAddress = parts.join(', ');
+          if (parts.length > 0) {
+            streetAddress = parts.join(', ');
+          }
         }
       } catch {
-        streetAddress = `${position.coords.latitude.toFixed(5)}° N, ${position.coords.longitude.toFixed(5)}° W`;
+        // Keep coordinate string fallback
       }
 
-      return {
+      const result: LocationCoordinates = {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
-        accuracy: position.coords.accuracy || 5,
+        accuracy: position.coords.accuracy || 10,
         speed: position.coords.speed || 0,
         heading: position.coords.heading || 0,
         timestamp: position.timestamp,
         address: streetAddress,
         status: 'ACCURATE',
       };
+      await locationService.saveCachedCoordinates(result);
+      return result;
     } catch (err) {
       console.warn('GPS hardware timeout or error, attempting last known location:', err);
 
       try {
-        const lastKnown = await Location.getLastKnownPositionAsync();
+        const lastKnown = await Location.getLastKnownPositionAsync({});
         if (lastKnown) {
-          return {
+          const result: LocationCoordinates = {
             latitude: lastKnown.coords.latitude,
             longitude: lastKnown.coords.longitude,
             accuracy: lastKnown.coords.accuracy || 25,
@@ -278,9 +432,16 @@ export const locationService = {
             address: 'Last Known Position Fix',
             status: 'DEGRADED',
           };
+          await locationService.saveCachedCoordinates(result);
+          return result;
         }
       } catch {
         // Fall through
+      }
+
+      const cached = await locationService.getCachedCoordinates();
+      if (cached) {
+        return cached;
       }
 
       return {

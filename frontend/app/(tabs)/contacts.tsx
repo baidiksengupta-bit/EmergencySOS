@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { Colors } from '../../src/constants/Colors';
+import { Colors, ThemeColors } from '../../src/constants/Colors';
 import { Header } from '../../src/components/common/Header';
 import { Card } from '../../src/components/common/Card';
 import { Badge } from '../../src/components/common/Badge';
@@ -24,6 +24,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { EmergencyContact, ContactPriority } from '../../src/types';
 import { apiService, isLocalContactId } from '../../src/services/api';
+import { getResolvedUserName, getSafeAvatarInitials } from '../../src/utils/userDisplay';
 import { Ionicons } from '@expo/vector-icons';
 
 const RELATIONSHIP_OPTIONS = [
@@ -44,9 +45,133 @@ const PRIORITY_OPTIONS: { label: string; value: ContactPriority; desc: string }[
   { label: 'Standard', value: 'STANDARD', desc: 'General contact' },
 ];
 
+const getPriorityBadgeVariant = (level?: ContactPriority, isPrimary?: boolean) => {
+  if (level === 'PRIMARY' || isPrimary) return 'danger';
+  if (level === 'HIGH') return 'warning';
+  return 'info';
+};
+
+interface ContactCardProps {
+  item: EmergencyContact;
+  themeColors: ThemeColors;
+  onSetPrimary: (item: EmergencyContact) => void;
+  onEdit: (item: EmergencyContact) => void;
+  onDelete: (item: EmergencyContact) => void;
+}
+
+const ContactCard = React.memo(
+  ({ item, themeColors, onSetPrimary, onEdit, onDelete }: ContactCardProps) => {
+    const isPrimary = item.priority_level === 'PRIMARY' || item.is_primary;
+    const initials = getSafeAvatarInitials(item.name, 'C');
+
+    return (
+      <Card
+        variant="navy"
+        style={styles.contactCard}
+        accessible={true}
+        accessibilityLabel={`Emergency contact: ${item.name}, relationship: ${item.relationship_label}, phone: ${item.phone_number}`}
+      >
+        <View style={styles.cardHeaderRow}>
+          {/* Unicode-safe Initials Avatar */}
+          <View
+            style={[
+              styles.avatar,
+              { backgroundColor: item.avatar_color || Colors.navy[700] },
+            ]}
+            accessible={true}
+            accessibilityLabel={`Avatar for ${item.name}`}
+          >
+            <Text style={styles.avatarText}>{initials}</Text>
+          </View>
+
+          {/* Details */}
+          <View style={styles.detailsCol}>
+            <View style={styles.nameRow}>
+              <Text style={[styles.contactName, { color: themeColors.textPrimary }]}>
+                {item.name}
+              </Text>
+            </View>
+            <Text style={[styles.contactRelation, { color: themeColors.textSecondary }]}>
+              {item.relationship_label}
+            </Text>
+          </View>
+
+          {/* Priority Badge */}
+          <Badge
+            label={
+              isPrimary
+                ? 'PRIMARY'
+                : item.priority_level === 'HIGH'
+                ? 'HIGH'
+                : 'STANDARD'
+            }
+            variant={getPriorityBadgeVariant(item.priority_level, item.is_primary)}
+          />
+        </View>
+
+        {/* Phone number row */}
+        <View
+          style={[
+            styles.phoneBox,
+            {
+              backgroundColor: themeColors.isDark ? Colors.navy[900] : '#E2E8F0',
+              borderColor: themeColors.cardBorderSubtle,
+            },
+          ]}
+        >
+          <Ionicons name="call" size={15} color={themeColors.emergencyPrimary} />
+          <Text style={[styles.phoneText, { color: themeColors.textPrimary }]}>
+            {item.phone_number}
+          </Text>
+        </View>
+
+        {/* Centered Card Footer Actions */}
+        <View style={styles.cardFooter}>
+          {!isPrimary && (
+            <TouchableOpacity
+              onPress={() => onSetPrimary(item)}
+              style={styles.setPrimaryBtn}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`Set ${item.name} as primary contact`}
+            >
+              <Ionicons name="star-outline" size={14} color={Colors.slate400} />
+              <Text style={styles.setPrimaryText}>Primary</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            onPress={() => onEdit(item)}
+            style={styles.editBtn}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit contact ${item.name}`}
+          >
+            <Ionicons name="create-outline" size={15} color={Colors.white} />
+            <Text style={styles.editBtnText}>Edit</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => onDelete(item)}
+            style={styles.deleteBtn}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove contact ${item.name}`}
+          >
+            <Ionicons name="trash-outline" size={15} color={Colors.emergency.light} />
+            <Text style={styles.deleteBtnText}>Remove</Text>
+          </TouchableOpacity>
+        </View>
+      </Card>
+    );
+  }
+);
+
 export default function ContactsScreen() {
-  const { contacts, addContact, updateContact, deleteContact, themeColors } = useSOS();
-  const { user, isAuthenticated, isDemoMode } = useAuth();
+  const { contacts, profile, addContact, updateContact, deleteContact, themeColors } = useSOS();
+  const { user, isAuthenticated } = useAuth();
+  const resolvedDisplayName = useMemo(
+    () => getResolvedUserName(profile, user),
+    [profile, user]
+  );
 
   const [modalVisible, setModalVisible] = useState(false);
   const [editingContact, setEditingContact] = useState<EmergencyContact | null>(null);
@@ -193,7 +318,7 @@ export default function ContactsScreen() {
       ? backendContacts
       : contacts;
 
-  const openAddModal = () => {
+  const openAddModal = useCallback(() => {
     setEditingContact(null);
     setName('');
     setPhone('');
@@ -202,9 +327,9 @@ export default function ContactsScreen() {
     setPriority(displayContacts.length === 0 ? 'PRIMARY' : 'STANDARD');
     setFormError(null);
     setModalVisible(true);
-  };
+  }, [displayContacts.length]);
 
-  const openEditModal = (contact: EmergencyContact) => {
+  const openEditModal = useCallback((contact: EmergencyContact) => {
     setEditingContact(contact);
     setName(contact.name);
     setPhone(contact.phone_number);
@@ -212,7 +337,7 @@ export default function ContactsScreen() {
     setPriority(contact.priority_level || (contact.is_primary ? 'PRIMARY' : 'STANDARD'));
     setFormError(null);
     setModalVisible(true);
-  };
+  }, []);
 
   const validateForm = (): boolean => {
     const cleanName = name.trim();
@@ -353,7 +478,7 @@ export default function ContactsScreen() {
     }
   };
 
-  const confirmRemoveContact = (contact: EmergencyContact) => {
+  const confirmRemoveContact = useCallback((contact: EmergencyContact) => {
     Alert.alert(
       'Remove Emergency Contact?',
       `Are you sure you want to remove ${contact.name} (${contact.relationship_label}) from your emergency contacts list?`,
@@ -395,9 +520,9 @@ export default function ContactsScreen() {
         },
       ]
     );
-  };
+  }, [deleteContact, isBackendConnected]);
 
-  const handleSetPrimary = async (item: EmergencyContact) => {
+  const handleSetPrimary = useCallback(async (item: EmergencyContact) => {
     const isLocalOnly = isLocalContactId(item.id) || item.synced === false;
     if (!isLocalOnly && isBackendConnected) {
       try {
@@ -413,13 +538,20 @@ export default function ContactsScreen() {
     if (isBackendConnected && !isLocalOnly) {
       syncLocalContactsToBackend(false);
     }
-  };
+  }, [isBackendConnected, updateContact]);
 
-  const getPriorityBadgeVariant = (level?: ContactPriority, isPrimary?: boolean) => {
-    if (level === 'PRIMARY' || isPrimary) return 'danger';
-    if (level === 'HIGH') return 'warning';
-    return 'info';
-  };
+  const renderContactItem = useCallback(
+    ({ item }: { item: EmergencyContact }) => (
+      <ContactCard
+        item={item}
+        themeColors={themeColors}
+        onSetPrimary={handleSetPrimary}
+        onEdit={openEditModal}
+        onDelete={confirmRemoveContact}
+      />
+    ),
+    [themeColors, handleSetPrimary, openEditModal, confirmRemoveContact]
+  );
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.container, { backgroundColor: themeColors.background }]}>
@@ -455,9 +587,7 @@ export default function ContactsScreen() {
             />
             <Text style={[styles.syncStatusText, { color: themeColors.textPrimary }]} numberOfLines={1}>
               {isBackendConnected
-                ? isAuthenticated
-                  ? `FastAPI Backend Synced • ${user?.full_name || 'Authenticated'}`
-                  : 'FastAPI Backend Synced (Demo Mode)'
+                ? `FastAPI Backend Synced • ${resolvedDisplayName}`
                 : backendStatus === 'checking'
                 ? 'Connecting to Backend...'
                 : lastHttpError
@@ -524,98 +654,7 @@ export default function ContactsScreen() {
             displayContacts.length === 0 && styles.listContentEmpty,
           ]}
           showsVerticalScrollIndicator={false}
-          renderItem={({ item }) => (
-            <Card
-              variant="navy"
-              style={styles.contactCard}
-              accessible={true}
-              accessibilityLabel={`Emergency contact: ${item.name}, relationship: ${item.relationship_label}, phone: ${item.phone_number}`}
-            >
-              <View style={styles.cardHeaderRow}>
-                {/* Initials Avatar */}
-                <View
-                  style={[
-                    styles.avatar,
-                    { backgroundColor: item.avatar_color || Colors.navy[700] },
-                  ]}
-                  accessible={true}
-                  accessibilityLabel={`Avatar for ${item.name}`}
-                >
-                  <Text style={styles.avatarText}>
-                    {item.name
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')
-                      .substring(0, 2)
-                      .toUpperCase()}
-                  </Text>
-                </View>
-
-                {/* Details */}
-                <View style={styles.detailsCol}>
-                  <View style={styles.nameRow}>
-                    <Text style={[styles.contactName, { color: themeColors.textPrimary }]}>{item.name}</Text>
-                  </View>
-                  <Text style={[styles.contactRelation, { color: themeColors.textSecondary }]}>{item.relationship_label}</Text>
-                </View>
-
-                {/* Priority Badge */}
-                <Badge
-                  label={
-                    item.priority_level === 'PRIMARY' || item.is_primary
-                      ? 'PRIMARY'
-                      : item.priority_level === 'HIGH'
-                      ? 'HIGH'
-                      : 'STANDARD'
-                  }
-                  variant={getPriorityBadgeVariant(item.priority_level, item.is_primary)}
-                />
-              </View>
-
-              {/* Phone number row */}
-              <View style={[styles.phoneBox, { backgroundColor: themeColors.isDark ? Colors.navy[900] : '#E2E8F0', borderColor: themeColors.cardBorderSubtle }]}>
-                <Ionicons name="call" size={15} color={themeColors.emergencyPrimary} />
-                <Text style={[styles.phoneText, { color: themeColors.textPrimary }]}>{item.phone_number}</Text>
-              </View>
-
-              {/* Card Footer Actions */}
-              <View style={styles.cardFooter}>
-                {!(item.priority_level === 'PRIMARY' || item.is_primary) && (
-                  <TouchableOpacity
-                    onPress={() => handleSetPrimary(item)}
-                    style={styles.setPrimaryBtn}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Set ${item.name} as primary contact`}
-                  >
-                    <Ionicons name="star-outline" size={14} color={Colors.slate400} />
-                    <Text style={styles.setPrimaryText}>Set as Primary</Text>
-                  </TouchableOpacity>
-                )}
-                <View style={{ flex: 1 }} />
-                <TouchableOpacity
-                  onPress={() => openEditModal(item)}
-                  style={styles.editBtn}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit contact ${item.name}`}
-                >
-                  <Ionicons name="create-outline" size={15} color={Colors.white} />
-                  <Text style={styles.editBtnText}>Edit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => confirmRemoveContact(item)}
-                  style={styles.deleteBtn}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove contact ${item.name}`}
-                >
-                  <Ionicons name="trash-outline" size={15} color={Colors.emergency.light} />
-                  <Text style={styles.deleteBtnText}>Remove</Text>
-                </TouchableOpacity>
-              </View>
-            </Card>
-          )}
+          renderItem={renderContactItem}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <View style={styles.emptyIconCircle}>
@@ -797,7 +836,7 @@ export default function ContactsScreen() {
                     variant="outline"
                     onPress={() => setModalVisible(false)}
                     disabled={isSubmitting}
-                    style={{ flex: 1, marginRight: 8 }}
+                    style={styles.modalActionBtn}
                   />
                   <Button
                     title={
@@ -815,7 +854,7 @@ export default function ContactsScreen() {
                         <ActivityIndicator size="small" color={Colors.white} />
                       ) : undefined
                     }
-                    style={{ flex: 1, marginLeft: 8 }}
+                    style={styles.modalActionBtn}
                   />
                 </View>
               </View>
@@ -939,18 +978,22 @@ const styles = StyleSheet.create({
   cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: Colors.navy[700],
   },
   setPrimaryBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
+    justifyContent: 'center',
+    paddingVertical: 8,
     paddingHorizontal: 8,
     backgroundColor: Colors.navy[900],
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: Colors.navy[700],
   },
@@ -961,13 +1004,14 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   editBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 14,
-    padding: 6,
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
     backgroundColor: Colors.navy[900],
     borderRadius: 8,
-    paddingHorizontal: 10,
   },
   editBtnText: {
     fontSize: 12,
@@ -976,12 +1020,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   deleteBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 6,
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
     backgroundColor: 'rgba(220, 38, 38, 0.15)',
     borderRadius: 8,
-    paddingHorizontal: 10,
   },
   deleteBtnText: {
     fontSize: 12,
@@ -1027,6 +1073,9 @@ const styles = StyleSheet.create({
     marginTop: 20,
     width: '100%',
     maxWidth: 280,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   floatingAddBtn: {
@@ -1034,6 +1083,9 @@ const styles = StyleSheet.create({
     bottom: 16,
     left: 16,
     right: 16,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   // Modal
@@ -1267,5 +1319,14 @@ const styles = StyleSheet.create({
 
   modalActions: {
     flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  modalActionBtn: {
+    flex: 1,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

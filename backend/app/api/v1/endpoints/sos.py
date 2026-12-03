@@ -1,12 +1,14 @@
 from datetime import datetime, timezone
+import logging
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user_optional
 from app.core.security import get_password_hash
 from app.models.alert import SOSAlert, AlertStatus
 from app.models.emergency_contact import EmergencyContact
+from app.models.live_session import LiveSession
 from app.models.user import User
 from app.schemas.alert import (
     AlertCreate,
@@ -16,9 +18,19 @@ from app.schemas.alert import (
     AlertBreadcrumbDetail,
     NotificationDeliveryReport,
 )
+from app.schemas.live_session import WhatsAppDeliveryReport
 from app.services.fcm_service import fcm_service
+from app.services.whatsapp_service import whatsapp_service
+from app.api.v1.endpoints.live_tracking import (
+    _build_public_base_url,
+    create_live_session_record,
+    live_router,
+)
+
+logger = logging.getLogger("emergency_sos.sos")
 
 router = APIRouter()
+router.include_router(live_router)
 
 
 @router.post(
@@ -30,6 +42,7 @@ router = APIRouter()
 )
 async def create_sos_alert(
     alert_in: AlertCreate,
+    request: Request,
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: Session = Depends(get_db),
 ):
@@ -105,9 +118,46 @@ async def create_sos_alert(
     db.commit()
     db.refresh(alert)
 
+    # Create a live tracking URL and dispatch automatic WhatsApp alerts gracefully
+    # unless the caller already started a live tracking session (avoids duplicate alerts).
+    tracking_url: Optional[str] = None
+    whatsapp_report_dict: Optional[dict] = None
+    try:
+        existing_live_session = (
+            db.query(LiveSession)
+            .filter(LiveSession.session_id == alert_in.live_session_id)
+            .first()
+            if alert_in.live_session_id
+            else None
+        )
+        if existing_live_session:
+            tracking_url = f"{_build_public_base_url(request)}/track/{existing_live_session.session_id}"
+        else:
+            live_session = create_live_session_record(
+                db,
+                user_id=target_user_id,
+                user_name=user.full_name or "Emergency User",
+                lat=alert.latitude,
+                lon=alert.longitude,
+                accuracy=alert.accuracy,
+            )
+            tracking_url = f"{_build_public_base_url(request)}/track/{live_session.session_id}"
+            whatsapp_report_dict = await whatsapp_service.send_emergency_whatsapp_alerts(
+                contacts=contacts,
+                user_name=user.full_name or "Emergency User",
+                latitude=alert.latitude,
+                longitude=alert.longitude,
+                tracking_url=tracking_url,
+            )
+    except Exception as wa_err:
+        logger.warning("WhatsApp dispatch / live session helper failed gracefully on SOS trigger: %s", wa_err)
+
     # Prepare response with verified delivery report
     alert_response = AlertResponse.model_validate(alert)
     alert_response.delivery_report = NotificationDeliveryReport(**delivery_data)
+    alert_response.tracking_url = tracking_url
+    if whatsapp_report_dict:
+        alert_response.whatsapp_delivery = WhatsAppDeliveryReport(**whatsapp_report_dict)
     return alert_response
 
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -10,19 +10,19 @@ import {
   Modal,
   Linking,
   Platform,
-  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
-import { Colors } from '../../src/constants/Colors';
+import { Colors, ThemeColors } from '../../src/constants/Colors';
 import { Header } from '../../src/components/common/Header';
 import { Card } from '../../src/components/common/Card';
 import { Badge } from '../../src/components/common/Badge';
 import { Button } from '../../src/components/common/Button';
+import { NearestPoliceCard } from '../../src/components/location/NearestPoliceCard';
 import { Ionicons } from '@expo/vector-icons';
 import { useSOS } from '../../src/context/SOSContext';
 import { apiService, NearbyEmergencyService } from '../../src/services/api';
-import { locationService } from '../../src/services/location';
+import { locationService, haversineDistanceKm, formatDistanceAway } from '../../src/services/location';
 
 // Dynamically import react-native-maps for native platforms; handle web gracefully
 let MapView: any = null;
@@ -55,15 +55,114 @@ interface DeviceLocationResult {
   heading?: number | null;
 }
 
+const FacilityMarker = React.memo(
+  ({
+    facility,
+    isSelected,
+    onSelect,
+  }: {
+    facility: NearbyEmergencyService;
+    isSelected: boolean;
+    onSelect: (facility: NearbyEmergencyService) => void;
+  }) => {
+    const isPolice = facility.category === 'police';
+    return (
+      <Marker
+        coordinate={{
+          latitude: facility.latitude,
+          longitude: facility.longitude,
+        }}
+        title={facility.name}
+        description={formatDistanceAway(facility.distance_km)}
+        pinColor={isPolice ? '#1D4ED8' : '#DC2626'}
+        onPress={() => onSelect(facility)}
+      >
+        <View
+          style={[
+            styles.customMarkerCircle,
+            isPolice ? styles.policeMarker : styles.hospitalMarker,
+            isSelected && styles.markerCircleSelected,
+          ]}
+        >
+          <Ionicons
+            name={isPolice ? 'shield' : 'medkit'}
+            size={16}
+            color={Colors.white}
+          />
+        </View>
+      </Marker>
+    );
+  }
+);
+
+const FacilityListItem = React.memo(
+  ({
+    item,
+    isSelected,
+    themeColors,
+    onSelect,
+  }: {
+    item: NearbyEmergencyService;
+    isSelected: boolean;
+    themeColors: ThemeColors;
+    onSelect: (facility: NearbyEmergencyService) => void;
+  }) => {
+    const isPolice = item.category === 'police';
+    return (
+      <TouchableOpacity
+        style={[
+          styles.facilityListItem,
+          {
+            backgroundColor: themeColors.cardNavyBackground,
+            borderColor: isSelected ? themeColors.emergencyPrimary : themeColors.cardBorder,
+          },
+          isSelected && styles.facilityListItemSelected,
+        ]}
+        onPress={() => onSelect(item)}
+        activeOpacity={0.7}
+      >
+        <View
+          style={[
+            styles.itemTypeBadge,
+            isPolice ? styles.policeTypeBadge : styles.hospitalTypeBadge,
+          ]}
+        >
+          <Ionicons
+            name={isPolice ? 'shield' : 'medkit'}
+            size={18}
+            color={Colors.white}
+          />
+        </View>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={[styles.itemTitle, { color: themeColors.textPrimary }]} numberOfLines={1}>
+            {item.name}
+          </Text>
+          <Text style={[styles.itemSubtitle, { color: themeColors.textSecondary }]}>
+            {item.address || (isPolice ? 'Law Enforcement Facility' : 'Emergency Medical Services')}
+          </Text>
+        </View>
+        <View style={styles.itemDistanceBox}>
+          <Text style={styles.itemDistanceNumber}>
+            {item.distance_km < 1 ? Math.round(item.distance_km * 1000) : item.distance_km.toFixed(1)}
+          </Text>
+          <Text style={styles.itemDistanceUnit}>{item.distance_km < 1 ? 'm' : 'km'}</Text>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+);
+
 export default function LocationScreen() {
   const { refreshPermissionStatus, activeAlert, breadcrumbs, themeColors } = useSOS();
   const [locationState, setLocationState] = useState<LocationState>('idle');
   const [locationData, setLocationData] = useState<DeviceLocationResult | null>(null);
+  const [isRefiningGps, setIsRefiningGps] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showPermissionModal, setShowPermissionModal] = useState<boolean>(false);
 
-  // Nearby Emergency Services State
+  // Nearby Emergency Services & Nearest Police Station State
   const [services, setServices] = useState<NearbyEmergencyService[]>([]);
+  const [nearestPolice, setNearestPolice] = useState<NearbyEmergencyService | null>(null);
   const [selectedService, setSelectedService] = useState<NearbyEmergencyService | null>(null);
   const [serviceFilter, setServiceFilter] = useState<ServiceFilter>('all');
   const [isLoadingServices, setIsLoadingServices] = useState<boolean>(false);
@@ -75,40 +174,363 @@ export default function LocationScreen() {
   const [isLoadingRoute, setIsLoadingRoute] = useState<boolean>(false);
 
   const mapRef = useRef<any>(null);
-
-  // Check initial permission status silently on mount
-  useEffect(() => {
-    checkInitialStatus();
-  }, []);
-
-  const checkInitialStatus = async () => {
-    try {
-      await refreshPermissionStatus();
-      const servicesEnabled = await Location.hasServicesEnabledAsync();
-      if (!servicesEnabled) {
-        return;
-      }
-      const perm = await Location.getForegroundPermissionsAsync();
-      if (perm.status === 'denied' && !perm.canAskAgain) {
-        setLocationState('denied-permission');
-        setStatusMessage('Foreground location permission was denied. You can enable it in device settings.');
-      } else if (perm.status === 'granted') {
-        executeLocationAcquisition();
-      }
-    } catch (e) {
-      console.warn('Initial location status check error:', e);
-    }
-  };
+  const initialMapRegionRef = useRef<{
+    latitude: number;
+    longitude: number;
+    latitudeDelta: number;
+    longitudeDelta: number;
+  } | null>(null);
+  const lastFetchedServicesCoordsRef = useRef<{ latitude: number; longitude: number } | null>(null);
+  const locationDataRef = useRef<DeviceLocationResult | null>(null);
+  locationDataRef.current = locationData;
 
   /**
-   * Main entry point when user taps "Check My Location" or "Refresh Location"
+   * Handle user selection of a facility: updates card and queries OSRM route geometry
+   */
+  const handleSelectFacility = useCallback(
+    async (facility: NearbyEmergencyService, userLat?: number, userLng?: number) => {
+      setSelectedService(facility);
+
+      const startLat = userLat ?? locationDataRef.current?.latitude;
+      const startLng = userLng ?? locationDataRef.current?.longitude;
+
+      if (!startLat || !startLng) return;
+
+      setIsLoadingRoute(true);
+      setRouteCoordinates([]);
+      setRouteDistanceKm(null);
+      setRouteDurationMins(null);
+
+      try {
+        const routeData = await locationService.fetchOSRMRoute(
+          startLat,
+          startLng,
+          facility.latitude,
+          facility.longitude
+        );
+
+        if (routeData && routeData.coordinates.length > 0) {
+          setRouteCoordinates(routeData.coordinates);
+          setRouteDistanceKm(parseFloat((routeData.distanceMeters / 1000).toFixed(2)));
+          setRouteDurationMins(Math.max(1, Math.round(routeData.durationSeconds / 60)));
+
+          // Animate map camera to encompass route
+          if (mapRef.current && routeData.coordinates.length > 1) {
+            mapRef.current.fitToCoordinates(
+              [
+                { latitude: startLat, longitude: startLng },
+                { latitude: facility.latitude, longitude: facility.longitude },
+              ],
+              {
+                edgePadding: { top: 60, right: 60, bottom: 60, left: 60 },
+                animated: true,
+              }
+            );
+          }
+        } else {
+          // Fallback straight segment if OSRM is unreachable
+          setRouteCoordinates([
+            { latitude: startLat, longitude: startLng },
+            { latitude: facility.latitude, longitude: facility.longitude },
+          ]);
+          setRouteDistanceKm(facility.distance_km);
+          setRouteDurationMins(Math.max(1, Math.round(facility.distance_km * 3)));
+        }
+      } catch (routeErr) {
+        console.warn('Error acquiring route preview:', routeErr);
+        setRouteCoordinates([
+          { latitude: startLat, longitude: startLng },
+          { latitude: facility.latitude, longitude: facility.longitude },
+        ]);
+      } finally {
+        setIsLoadingRoute(false);
+      }
+    },
+    []
+  );
+
+  /**
+   * Fetch nearest police station (5km Overpass query + Haversine) & nearby hospitals/services
+   */
+  const loadNearbyServices = useCallback(
+    async (lat: number, lng: number, force = false) => {
+      const lastCoords = lastFetchedServicesCoordsRef.current;
+      if (
+        !force &&
+        lastCoords &&
+        haversineDistanceKm(lastCoords.latitude, lastCoords.longitude, lat, lng) < 0.05
+      ) {
+        return;
+      }
+
+      lastFetchedServicesCoordsRef.current = { latitude: lat, longitude: lng };
+      setIsLoadingServices(true);
+
+      try {
+        const [policeOutcome, servicesOutcome] = await Promise.allSettled([
+          locationService.fetchNearestPoliceStation(lat, lng),
+          apiService.getNearbyServices(lat, lng, 3000),
+        ]);
+
+        const policeStations =
+          policeOutcome.status === 'fulfilled' ? policeOutcome.value.stations : [];
+        const closestPolice =
+          policeOutcome.status === 'fulfilled' ? policeOutcome.value.nearest : null;
+        const generalServices =
+          servicesOutcome.status === 'fulfilled' ? servicesOutcome.value : [];
+
+        // Merge Overpass police stations with backend/Overpass services without duplicates
+        const mergedMap = new Map<string, NearbyEmergencyService>();
+        for (const item of [...policeStations, ...generalServices]) {
+          if (!mergedMap.has(item.id)) {
+            mergedMap.set(item.id, item);
+          }
+        }
+
+        const mergedList = Array.from(mergedMap.values()).sort(
+          (a, b) => a.distance_km - b.distance_km
+        );
+
+        const resolvedClosestPolice =
+          closestPolice ||
+          mergedList.find((item) => item.category === 'police') ||
+          null;
+
+        setNearestPolice(resolvedClosestPolice);
+        setServices(mergedList);
+
+        // Auto-select closest police station (or first facility)
+        if (resolvedClosestPolice) {
+          handleSelectFacility(resolvedClosestPolice, lat, lng);
+        } else if (mergedList.length > 0) {
+          handleSelectFacility(mergedList[0], lat, lng);
+        }
+      } catch (err) {
+        console.warn('Failed to load nearby services:', err);
+      } finally {
+        setIsLoadingServices(false);
+      }
+    },
+    [handleSelectFacility]
+  );
+
+  /**
+   * Fast two-phase GPS acquisition:
+   * 1. Immediately center map from getLastKnownPositionAsync({}) (or cached AsyncStorage)
+   * 2. Refine in background with Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+   */
+  const executeLocationAcquisition = useCallback(async () => {
+    setStatusMessage(null);
+    let hasImmediateFix = Boolean(locationDataRef.current);
+
+    if (!hasImmediateFix) {
+      setLocationState('loading');
+    }
+
+    // Phase 1: Instant last-known fix from OS location cache
+    try {
+      const lastKnown = await Location.getLastKnownPositionAsync({});
+      if (lastKnown?.coords) {
+        const fastRes: DeviceLocationResult = {
+          latitude: lastKnown.coords.latitude,
+          longitude: lastKnown.coords.longitude,
+          accuracy: lastKnown.coords.accuracy ?? null,
+          timestamp: lastKnown.timestamp,
+          address: 'Last Known GPS Position',
+          speed: lastKnown.coords.speed ?? null,
+          heading: lastKnown.coords.heading ?? null,
+        };
+        if (!initialMapRegionRef.current) {
+          initialMapRegionRef.current = {
+            latitude: fastRes.latitude,
+            longitude: fastRes.longitude,
+            latitudeDelta: 0.035,
+            longitudeDelta: 0.035,
+          };
+        }
+        setLocationData(fastRes);
+        setLocationState('success');
+        hasImmediateFix = true;
+        locationService.saveCachedCoordinates({
+          ...fastRes,
+          status: 'DEGRADED',
+        });
+        loadNearbyServices(fastRes.latitude, fastRes.longitude);
+      }
+    } catch {
+      // Proceed to balanced GPS refinement
+    }
+
+    // Phase 2: Refine coordinates in the background using Balanced accuracy
+    setIsRefiningGps(true);
+    try {
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+
+      const refinedRes: DeviceLocationResult = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy ?? null,
+        timestamp: position.timestamp,
+        address: `${position.coords.latitude.toFixed(5)}° N, ${Math.abs(position.coords.longitude).toFixed(5)}° W`,
+        speed: position.coords.speed ?? null,
+        heading: position.coords.heading ?? null,
+      };
+
+      if (!initialMapRegionRef.current) {
+        initialMapRegionRef.current = {
+          latitude: refinedRes.latitude,
+          longitude: refinedRes.longitude,
+          latitudeDelta: 0.035,
+          longitudeDelta: 0.035,
+        };
+      }
+
+      const prevCoords = locationDataRef.current;
+      const movedKm = prevCoords
+        ? haversineDistanceKm(
+            prevCoords.latitude,
+            prevCoords.longitude,
+            refinedRes.latitude,
+            refinedRes.longitude
+          )
+        : Infinity;
+
+      setLocationData(refinedRes);
+      setLocationState('success');
+
+      if (mapRef.current && prevCoords && movedKm > 0.05) {
+        mapRef.current.animateToRegion(
+          {
+            latitude: refinedRes.latitude,
+            longitude: refinedRes.longitude,
+            latitudeDelta: 0.035,
+            longitudeDelta: 0.035,
+          },
+          500
+        );
+      }
+
+      // Reverse-geocode in background without blocking map render
+      Location.reverseGeocodeAsync({
+        latitude: refinedRes.latitude,
+        longitude: refinedRes.longitude,
+      })
+        .then((places) => {
+          if (places && places.length > 0) {
+            const p = places[0];
+            const parts = [
+              p.streetNumber,
+              p.street || p.name,
+              p.city || p.subregion,
+              p.region,
+              p.postalCode,
+            ].filter(Boolean);
+            if (parts.length > 0) {
+              const addr = parts.join(', ');
+              setLocationData((curr) => (curr ? { ...curr, address: addr } : curr));
+              locationService.saveCachedCoordinates({
+                ...refinedRes,
+                address: addr,
+                status: 'ACCURATE',
+              });
+            }
+          }
+        })
+        .catch(() => {
+          // Reverse geocoding optional
+        });
+
+      await locationService.saveCachedCoordinates({
+        ...refinedRes,
+        status: 'ACCURATE',
+      });
+
+      loadNearbyServices(refinedRes.latitude, refinedRes.longitude);
+    } catch (gpsError) {
+      console.warn('Background GPS refinement failed:', gpsError);
+      if (!hasImmediateFix) {
+        setLocationState('unavailable');
+        setStatusMessage(
+          'Unable to acquire satellite lock. Please ensure your device has clear sky visibility or that GPS is enabled.'
+        );
+      }
+    } finally {
+      setIsRefiningGps(false);
+    }
+  }, [loadNearbyServices]);
+
+  // On mount: hydrate cached AsyncStorage coordinates immediately, then check permission & refine GPS
+  useEffect(() => {
+    let isMounted = true;
+
+    const bootstrapMap = async () => {
+      try {
+        // 1. Instant render from AsyncStorage cache before any GPS hardware query
+        const cached = await locationService.getCachedCoordinates();
+        if (isMounted && cached) {
+          const cachedRes: DeviceLocationResult = {
+            latitude: cached.latitude,
+            longitude: cached.longitude,
+            accuracy: cached.accuracy ?? null,
+            timestamp: cached.timestamp || Date.now(),
+            address: cached.address || 'Cached Location',
+            speed: cached.speed ?? null,
+            heading: cached.heading ?? null,
+          };
+          if (!initialMapRegionRef.current) {
+            initialMapRegionRef.current = {
+              latitude: cachedRes.latitude,
+              longitude: cachedRes.longitude,
+              latitudeDelta: 0.035,
+              longitudeDelta: 0.035,
+            };
+          }
+          setLocationData(cachedRes);
+          setLocationState('success');
+          loadNearbyServices(cachedRes.latitude, cachedRes.longitude);
+        }
+
+        // 2. Check permission & launch fast last-known + background balanced refinement
+        await refreshPermissionStatus();
+        const servicesEnabled = await Location.hasServicesEnabledAsync();
+        if (!servicesEnabled) {
+          return;
+        }
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status === 'denied' && !perm.canAskAgain) {
+          if (isMounted && !cached) {
+            setLocationState('denied-permission');
+            setStatusMessage(
+              'Foreground location permission was denied. You can enable it in device settings.'
+            );
+          }
+        } else if (perm.status === 'granted' && isMounted) {
+          executeLocationAcquisition();
+        }
+      } catch (e) {
+        console.warn('Initial location status check error:', e);
+      }
+    };
+
+    bootstrapMap();
+    return () => {
+      isMounted = false;
+    };
+  }, [executeLocationAcquisition, loadNearbyServices, refreshPermissionStatus]);
+
+  /**
+   * Main entry point when user taps "Acquire Location" or "Refresh Location"
    */
   const handleCheckLocation = useCallback(async () => {
     try {
       const servicesEnabled = await Location.hasServicesEnabledAsync();
       if (!servicesEnabled) {
         setLocationState('unavailable');
-        setStatusMessage('Device location services (GPS) are turned off. Please enable GPS in device settings and retry.');
+        setStatusMessage(
+          'Device location services (GPS) are turned off. Please enable GPS in device settings and retry.'
+        );
         return;
       }
 
@@ -123,9 +545,9 @@ export default function LocationScreen() {
       setLocationState('unavailable');
       setStatusMessage(err?.message || 'Unable to communicate with device location hardware.');
     }
-  }, []);
+  }, [executeLocationAcquisition]);
 
-  const handleConfirmPermissionRequest = async () => {
+  const handleConfirmPermissionRequest = useCallback(async () => {
     setShowPermissionModal(false);
     try {
       const response = await Location.requestForegroundPermissionsAsync();
@@ -134,105 +556,21 @@ export default function LocationScreen() {
         await executeLocationAcquisition();
       } else {
         setLocationState('denied-permission');
-        setStatusMessage('Foreground location permission was denied. EmergencySOS requires this permission to display your GPS coordinates.');
+        setStatusMessage(
+          'Foreground location permission was denied. EmergencySOS requires this permission to display your GPS coordinates.'
+        );
       }
     } catch (err: any) {
       console.warn('Location permission request failed:', err);
       setLocationState('denied-permission');
       setStatusMessage(err?.message || 'Permission request could not be completed.');
     }
-  };
-
-  /**
-   * Fetch nearby police stations and hospitals from FastAPI / OpenStreetMap Overpass
-   */
-  const loadNearbyServices = async (lat: number, lng: number) => {
-    setIsLoadingServices(true);
-    try {
-      const results = await apiService.getNearbyServices(lat, lng, 3000);
-      setServices(results);
-
-      // Auto-select the first nearest facility if none selected
-      if (results.length > 0) {
-        handleSelectFacility(results[0], lat, lng);
-      }
-    } catch (err) {
-      console.warn('Failed to load nearby services:', err);
-    } finally {
-      setIsLoadingServices(false);
-    }
-  };
-
-  /**
-   * Handle user selection of a facility: updates card and queries OSRM route geometry
-   */
-  const handleSelectFacility = async (
-    facility: NearbyEmergencyService,
-    userLat?: number,
-    userLng?: number
-  ) => {
-    setSelectedService(facility);
-
-    const startLat = userLat ?? locationData?.latitude;
-    const startLng = userLng ?? locationData?.longitude;
-
-    if (!startLat || !startLng) return;
-
-    setIsLoadingRoute(true);
-    setRouteCoordinates([]);
-    setRouteDistanceKm(null);
-    setRouteDurationMins(null);
-
-    try {
-      const routeData = await locationService.fetchOSRMRoute(
-        startLat,
-        startLng,
-        facility.latitude,
-        facility.longitude
-      );
-
-      if (routeData && routeData.coordinates.length > 0) {
-        setRouteCoordinates(routeData.coordinates);
-        setRouteDistanceKm(parseFloat((routeData.distanceMeters / 1000).toFixed(2)));
-        setRouteDurationMins(Math.max(1, Math.round(routeData.durationSeconds / 60)));
-
-        // Animate map camera to encompass route
-        if (mapRef.current && routeData.coordinates.length > 1) {
-          mapRef.current.fitToCoordinates(
-            [
-              { latitude: startLat, longitude: startLng },
-              { latitude: facility.latitude, longitude: facility.longitude },
-            ],
-            {
-              edgePadding: { top: 60, right: 60, bottom: 60, left: 60 },
-              animated: true,
-            }
-          );
-        }
-      } else {
-        // Fallback straight segment if OSRM is unreachable
-        setRouteCoordinates([
-          { latitude: startLat, longitude: startLng },
-          { latitude: facility.latitude, longitude: facility.longitude },
-        ]);
-        setRouteDistanceKm(facility.distance_km);
-        setRouteDurationMins(Math.max(1, Math.round(facility.distance_km * 3)));
-      }
-    } catch (routeErr) {
-      console.warn('Error acquiring route preview:', routeErr);
-      setRouteCoordinates([
-        { latitude: startLat, longitude: startLng },
-        { latitude: facility.latitude, longitude: facility.longitude },
-      ]);
-    } finally {
-      setIsLoadingRoute(false);
-    }
-  };
+  }, [executeLocationAcquisition, refreshPermissionStatus]);
 
   /**
    * Launch native turn-by-turn navigation via Google Maps / Apple Maps
    */
-  const handleStartNavigation = async (facility: NearbyEmergencyService) => {
+  const handleStartNavigation = useCallback(async (facility: NearbyEmergencyService) => {
     const navUrl = await locationService.openNativeNavigation(
       facility.latitude,
       facility.longitude,
@@ -250,91 +588,45 @@ export default function LocationScreen() {
       console.warn('Navigation launch error:', e);
       Linking.openURL(locationService.getGoogleMapsUrl(facility.latitude, facility.longitude));
     }
-  };
+  }, []);
 
-  /**
-   * Device location acquisition
-   */
-  const executeLocationAcquisition = async () => {
-    setLocationState('loading');
-    setStatusMessage(null);
+  const filteredServices = useMemo(() => {
+    return services.filter((svc) => {
+      if (serviceFilter === 'police') return svc.category === 'police';
+      if (serviceFilter === 'hospital') return svc.category === 'hospital';
+      return true;
+    });
+  }, [services, serviceFilter]);
 
-    try {
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
+  const policeCount = useMemo(
+    () => services.filter((s) => s.category === 'police').length,
+    [services]
+  );
 
-      let geocodedAddress: string | undefined = undefined;
-      try {
-        const places = await Location.reverseGeocodeAsync({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        });
-        if (places && places.length > 0) {
-          const p = places[0];
-          const parts = [
-            p.streetNumber,
-            p.street || p.name,
-            p.city || p.subregion,
-            p.region,
-            p.postalCode,
-          ].filter(Boolean);
-          if (parts.length > 0) {
-            geocodedAddress = parts.join(', ');
-          }
-        }
-      } catch {
-        // Reverse geocoding optional
-      }
+  const hospitalCount = useMemo(
+    () => services.filter((s) => s.category === 'hospital').length,
+    [services]
+  );
 
-      const res: DeviceLocationResult = {
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracy: position.coords.accuracy,
-        timestamp: position.timestamp,
-        address: geocodedAddress,
-        speed: position.coords.speed,
-        heading: position.coords.heading,
-      };
+  const breadcrumbCoords = useMemo(
+    () =>
+      breadcrumbs.map((b) => ({
+        latitude: b.latitude,
+        longitude: b.longitude,
+      })),
+    [breadcrumbs]
+  );
 
-      setLocationData(res);
-      setLocationState('success');
-
-      // Automatically discover nearby police & hospitals around current fix
-      loadNearbyServices(res.latitude, res.longitude);
-    } catch (gpsError: any) {
-      console.warn('GPS lock failed, attempting device last known position:', gpsError);
-      try {
-        const lastKnown = await Location.getLastKnownPositionAsync();
-        if (lastKnown) {
-          const res: DeviceLocationResult = {
-            latitude: lastKnown.coords.latitude,
-            longitude: lastKnown.coords.longitude,
-            accuracy: lastKnown.coords.accuracy,
-            timestamp: lastKnown.timestamp,
-            address: 'Last Known Device Position',
-            speed: lastKnown.coords.speed,
-            heading: lastKnown.coords.heading,
-          };
-          setLocationData(res);
-          setLocationState('success');
-          loadNearbyServices(res.latitude, res.longitude);
-          return;
-        }
-      } catch {
-        // Fallback failed
-      }
-
-      setLocationState('unavailable');
-      setStatusMessage('Unable to acquire satellite lock. Please ensure your device has clear sky visibility or that GPS is enabled.');
-    }
-  };
-
-  const filteredServices = services.filter((svc) => {
-    if (serviceFilter === 'police') return svc.category === 'police';
-    if (serviceFilter === 'hospital') return svc.category === 'hospital';
-    return true;
-  });
+  const initialRegion = useMemo(() => {
+    if (initialMapRegionRef.current) return initialMapRegionRef.current;
+    if (!locationData) return undefined;
+    return {
+      latitude: locationData.latitude,
+      longitude: locationData.longitude,
+      latitudeDelta: 0.035,
+      longitudeDelta: 0.035,
+    };
+  }, [locationData === null]);
 
   const hasNativeMap = Platform.OS !== 'web' && MapView !== null;
 
@@ -420,7 +712,7 @@ export default function LocationScreen() {
                     serviceFilter === 'police' && styles.filterChipTextActive,
                   ]}
                 >
-                  Police ({services.filter((s) => s.category === 'police').length})
+                  Police ({policeCount})
                 </Text>
               </TouchableOpacity>
 
@@ -440,7 +732,7 @@ export default function LocationScreen() {
                     serviceFilter === 'hospital' && styles.filterChipTextActive,
                   ]}
                 >
-                  Hospitals ({services.filter((s) => s.category === 'hospital').length})
+                  Hospitals ({hospitalCount})
                 </Text>
               </TouchableOpacity>
             </View>
@@ -452,12 +744,14 @@ export default function LocationScreen() {
                   ref={mapRef}
                   provider={PROVIDER_DEFAULT}
                   style={styles.mapCanvas}
-                  initialRegion={{
-                    latitude: locationData.latitude,
-                    longitude: locationData.longitude,
-                    latitudeDelta: 0.035,
-                    longitudeDelta: 0.035,
-                  }}
+                  initialRegion={
+                    initialRegion || {
+                      latitude: locationData.latitude,
+                      longitude: locationData.longitude,
+                      latitudeDelta: 0.035,
+                      longitudeDelta: 0.035,
+                    }
+                  }
                   showsUserLocation={true}
                   showsCompass={true}
                 >
@@ -473,45 +767,19 @@ export default function LocationScreen() {
                   />
 
                   {/* Nearby Police & Hospital Facility Markers */}
-                  {filteredServices.map((facility) => {
-                    const isSelected = selectedService?.id === facility.id;
-                    const isPolice = facility.category === 'police';
-                    return (
-                      <Marker
-                        key={facility.id}
-                        coordinate={{
-                          latitude: facility.latitude,
-                          longitude: facility.longitude,
-                        }}
-                        title={facility.name}
-                        description={`${facility.distance_km} km away`}
-                        pinColor={isPolice ? '#1D4ED8' : '#DC2626'}
-                        onPress={() => handleSelectFacility(facility)}
-                      >
-                        <View
-                          style={[
-                            styles.customMarkerCircle,
-                            isPolice ? styles.policeMarker : styles.hospitalMarker,
-                            isSelected && styles.markerCircleSelected,
-                          ]}
-                        >
-                          <Ionicons
-                            name={isPolice ? 'shield' : 'medkit'}
-                            size={16}
-                            color={Colors.white}
-                          />
-                        </View>
-                      </Marker>
-                    );
-                  })}
+                  {filteredServices.map((facility) => (
+                    <FacilityMarker
+                      key={facility.id}
+                      facility={facility}
+                      isSelected={selectedService?.id === facility.id}
+                      onSelect={handleSelectFacility}
+                    />
+                  ))}
 
                   {/* Live SOS Breadcrumb Trail (Rendered in Amber/Red when SOS active) */}
-                  {activeAlert && breadcrumbs.length > 1 && (
+                  {activeAlert && breadcrumbCoords.length > 1 && (
                     <Polyline
-                      coordinates={breadcrumbs.map((b) => ({
-                        latitude: b.latitude,
-                        longitude: b.longitude,
-                      }))}
+                      coordinates={breadcrumbCoords}
                       strokeColor="#F59E0B"
                       strokeWidth={5}
                       zIndex={10}
@@ -528,6 +796,14 @@ export default function LocationScreen() {
                     />
                   )}
                 </MapView>
+
+                {/* Background GPS Refinement Pill */}
+                {isRefiningGps && (
+                  <View style={styles.refiningGpsPill}>
+                    <ActivityIndicator size="small" color={Colors.white} />
+                    <Text style={styles.routeLoadingText}>Refining GPS...</Text>
+                  </View>
+                )}
 
                 {/* Live Tracking Points Pill */}
                 {activeAlert && breadcrumbs.length > 0 && (
@@ -565,6 +841,14 @@ export default function LocationScreen() {
               </Card>
             )}
 
+            {/* Nearest Police Station Card (Overpass 5km + Haversine + Google Maps) */}
+            <NearestPoliceCard
+              station={nearestPolice}
+              isLoading={isLoadingServices}
+              themeColors={themeColors}
+              onRetry={() => loadNearbyServices(locationData.latitude, locationData.longitude, true)}
+            />
+
             {/* Selected Facility Card with Route & Navigation Handoff */}
             {selectedService && (
               <Card variant="white" style={styles.selectedFacilityCard}>
@@ -595,7 +879,7 @@ export default function LocationScreen() {
                         variant={selectedService.category === 'police' ? 'info' : 'danger'}
                       />
                       <Text style={styles.facilityDistanceText}>
-                        📍 {selectedService.distance_km} km away
+                        📍 {formatDistanceAway(selectedService.distance_km)}
                       </Text>
                     </View>
                     <Text style={styles.facilityTitleText} numberOfLines={2}>
@@ -671,7 +955,7 @@ export default function LocationScreen() {
                   </Text>
                   <TouchableOpacity
                     style={styles.retryServicesBtn}
-                    onPress={() => loadNearbyServices(locationData.latitude, locationData.longitude)}
+                    onPress={() => loadNearbyServices(locationData.latitude, locationData.longitude, true)}
                     activeOpacity={0.8}
                   >
                     <Ionicons name="refresh" size={16} color={Colors.white} />
@@ -680,47 +964,15 @@ export default function LocationScreen() {
                 </View>
               )}
 
-              {filteredServices.map((item) => {
-                const isSelected = selectedService?.id === item.id;
-                const isPolice = item.category === 'police';
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={[
-                      styles.facilityListItem,
-                      { backgroundColor: themeColors.cardNavyBackground, borderColor: isSelected ? themeColors.emergencyPrimary : themeColors.cardBorder },
-                      isSelected && styles.facilityListItemSelected,
-                    ]}
-                    onPress={() => handleSelectFacility(item)}
-                    activeOpacity={0.7}
-                  >
-                    <View
-                      style={[
-                        styles.itemTypeBadge,
-                        isPolice ? styles.policeTypeBadge : styles.hospitalTypeBadge,
-                      ]}
-                    >
-                      <Ionicons
-                        name={isPolice ? 'shield' : 'medkit'}
-                        size={18}
-                        color={Colors.white}
-                      />
-                    </View>
-                    <View style={{ flex: 1, marginLeft: 12 }}>
-                      <Text style={[styles.itemTitle, { color: themeColors.textPrimary }]} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text style={[styles.itemSubtitle, { color: themeColors.textSecondary }]}>
-                        {item.address || (isPolice ? 'Law Enforcement Facility' : 'Emergency Medical Services')}
-                      </Text>
-                    </View>
-                    <View style={styles.itemDistanceBox}>
-                      <Text style={styles.itemDistanceNumber}>{item.distance_km}</Text>
-                      <Text style={styles.itemDistanceUnit}>km</Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
+              {filteredServices.map((item) => (
+                <FacilityListItem
+                  key={item.id}
+                  item={item}
+                  isSelected={selectedService?.id === item.id}
+                  themeColors={themeColors}
+                  onSelect={handleSelectFacility}
+                />
+              ))}
             </View>
           </View>
         )}
@@ -1134,6 +1386,18 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     gap: 8,
   },
+  refiningGpsPill: {
+    position: 'absolute',
+    bottom: 12,
+    left: 12,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    gap: 6,
+  },
   routeLoadingText: {
     color: Colors.white,
     fontSize: 11,
@@ -1248,6 +1512,9 @@ const styles = StyleSheet.create({
   },
   navButton: {
     width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   // Discovered Facilities List
@@ -1289,9 +1556,11 @@ const styles = StyleSheet.create({
   retryServicesBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
     backgroundColor: Colors.emergency.primary,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
     borderRadius: 20,
     marginTop: 14,
     gap: 6,
@@ -1526,6 +1795,9 @@ const styles = StyleSheet.create({
   },
   mainActionButton: {
     width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   loadingCard: {
@@ -1581,9 +1853,13 @@ const styles = StyleSheet.create({
     width: '100%',
     marginTop: 18,
     gap: 10,
+    alignItems: 'center',
   },
   errorBtn: {
     width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   // Modal

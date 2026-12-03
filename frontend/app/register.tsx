@@ -269,6 +269,7 @@ export default function RegisterScreen() {
               size="md"
               onPress={handleContinueDemo}
               icon={<Ionicons name="flash-outline" size={18} color={Colors.white} />}
+              style={styles.submitBtn}
             />
           </View>
 
@@ -406,6 +407,9 @@ const styles = StyleSheet.create({
   submitBtn: {
     marginTop: 10,
     width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   dividerRow: {
     flexDirection: 'row',

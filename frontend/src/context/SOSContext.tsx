@@ -73,8 +73,8 @@ const STORAGE_SETTINGS = '@emergencysos_settings';
 const STORAGE_ACTIVE_ALERT = '@emergencysos_active_alert';
 
 const DEFAULT_PROFILE: LocalUserProfile = {
-  full_name: 'Alex Morgan',
-  medical_notes: 'Diabetic (Type 1), penicillin allergy. Emergency contact is primary responder.',
+  full_name: '',
+  medical_notes: '',
 };
 
 const DEFAULT_SETTINGS: LocalAppSettings = {
@@ -230,7 +230,14 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           try {
             const parsed = JSON.parse(storedProfile);
             if (parsed && typeof parsed.full_name === 'string') {
-              setProfile(parsed);
+              // Migrate away from legacy hardcoded placeholder name
+              if (parsed.full_name.trim().toLowerCase() === 'alex morgan') {
+                const migrated = { ...parsed, full_name: '', is_completed: false };
+                setProfile(migrated);
+                await AsyncStorage.setItem(STORAGE_PROFILE, JSON.stringify(migrated));
+              } else {
+                setProfile(parsed);
+              }
             } else {
               setProfile(DEFAULT_PROFILE);
             }

@@ -29,6 +29,43 @@ export interface AlertCreatePayload {
   message?: string;
   location_status?: string;
   google_maps_url?: string;
+  live_session_id?: string;
+}
+
+export interface WhatsAppDeliveryReport {
+  provider: string;
+  delivery_status: string;
+  confirmed_count: number;
+  failed_count: number;
+  recipient_count: number;
+  details: string;
+}
+
+export interface LiveSessionStartPayload {
+  lat: number;
+  lon: number;
+  accuracy?: number;
+  user_id?: number;
+  user_name?: string;
+}
+
+export interface LiveSessionUpdatePayload {
+  lat: number;
+  lon: number;
+  accuracy?: number;
+}
+
+export interface LiveSessionResponse {
+  session_id: string;
+  tracking_url?: string;
+  user_id?: number | null;
+  user_name: string;
+  lat: number;
+  lon: number;
+  accuracy?: number | null;
+  is_active: boolean;
+  updated_at: string;
+  whatsapp_delivery?: WhatsAppDeliveryReport | null;
 }
 
 export interface AlertCancelPayload {
@@ -284,6 +321,54 @@ export const apiService = {
    */
   triggerSOS: async (payload: AlertCreatePayload): Promise<SOSAlert> => {
     const response = await apiClient.post<SOSAlert>('/sos/trigger', payload);
+    return response.data;
+  },
+
+  /**
+   * Start real-time SOS live tracking session & automatic server-side WhatsApp alerts.
+   * Calls POST /api/v1/sos/live/start (with a 4s timeout so offline SOS never stalls SMS).
+   */
+  startLiveSession: async (payload: LiveSessionStartPayload): Promise<LiveSessionResponse> => {
+    const response = await apiClient.post<LiveSessionResponse>('/sos/live/start', payload, {
+      timeout: 4000,
+    });
+    return response.data;
+  },
+
+  /**
+   * Push updated GPS coordinates to an active live tracking session.
+   * Calls POST /api/v1/sos/live/{session_id}/update
+   */
+  updateLiveSession: async (
+    sessionId: string,
+    payload: LiveSessionUpdatePayload
+  ): Promise<LiveSessionResponse> => {
+    const response = await apiClient.post<LiveSessionResponse>(
+      `/sos/live/${encodeURIComponent(sessionId)}/update`,
+      payload
+    );
+    return response.data;
+  },
+
+  /**
+   * Mark an active live tracking session as ended.
+   * Calls POST /api/v1/sos/live/{session_id}/stop
+   */
+  stopLiveSession: async (sessionId: string): Promise<LiveSessionResponse> => {
+    const response = await apiClient.post<LiveSessionResponse>(
+      `/sos/live/${encodeURIComponent(sessionId)}/stop`
+    );
+    return response.data;
+  },
+
+  /**
+   * Fetch live tracking session status.
+   * Calls GET /api/v1/sos/live/{session_id}/status
+   */
+  getLiveSessionStatus: async (sessionId: string): Promise<LiveSessionResponse> => {
+    const response = await apiClient.get<LiveSessionResponse>(
+      `/sos/live/${encodeURIComponent(sessionId)}/status`
+    );
     return response.data;
   },
 

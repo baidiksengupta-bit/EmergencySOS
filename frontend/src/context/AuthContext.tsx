@@ -42,12 +42,12 @@ const TOKEN_KEY = '@emergency_sos_auth_token';
 
 const DEMO_USER: UserProfile = {
   id: 1,
-  full_name: 'Alex Morgan',
-  phone_number: '+1 (555) 019-2834',
-  email: 'alex.morgan@emergencysos.org',
+  full_name: 'User',
+  phone_number: '',
+  email: 'user@emergencysos.org',
   blood_group: 'O+',
-  allergies: 'Penicillin, Peanuts',
-  medical_notes: 'Asthmatic - Carries inhaler in backpack',
+  allergies: '',
+  medical_notes: '',
   emergency_pin: '1234',
   countdown_seconds: 5,
   sound_alarm_enabled: true,
@@ -79,7 +79,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsDemoMode(false);
         } else if (storedUser) {
           const parsedUser = JSON.parse(storedUser);
-          setUser(parsedUser);
+          if (parsedUser?.full_name?.trim().toLowerCase() === 'alex morgan') {
+            setUser(DEMO_USER);
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(DEMO_USER));
+          } else {
+            setUser(parsedUser);
+          }
           setIsDemoMode(true);
         } else {
           // Pre-populate with demo user so initial testing is instantaneous

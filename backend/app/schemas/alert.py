@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Optional, List
 from pydantic import BaseModel, ConfigDict, Field
 from app.models.alert import AlertStatus
+from app.schemas.live_session import WhatsAppDeliveryReport
 
 
 class NotificationDeliveryReport(BaseModel):
@@ -29,6 +30,11 @@ class AlertBase(BaseModel):
 
 class AlertCreate(AlertBase):
     user_id: Optional[int] = Field(None, description="User ID triggering the alert (auto-filled if authenticated)")
+    live_session_id: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="Optional pre-started live tracking session_id (skips creating a duplicate session/WhatsApp dispatch)",
+    )
 
 
 class AlertCancel(BaseModel):
@@ -48,6 +54,8 @@ class AlertResponse(AlertBase):
     created_at: datetime
     updated_at: datetime
     delivery_report: Optional[NotificationDeliveryReport] = None
+    tracking_url: Optional[str] = None
+    whatsapp_delivery: Optional[WhatsAppDeliveryReport] = None
 
     model_config = ConfigDict(from_attributes=True)
 

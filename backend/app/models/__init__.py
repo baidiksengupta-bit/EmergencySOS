@@ -3,6 +3,7 @@ from app.models.user import User
 from app.models.emergency_contact import EmergencyContact
 from app.models.alert import SOSAlert, AlertStatus
 from app.models.location_log import LocationBreadcrumb
+from app.models.live_session import LiveSession
 
 __all__ = [
     "TimestampMixin",
@@ -11,4 +12,5 @@ __all__ = [
     "SOSAlert",
     "AlertStatus",
     "LocationBreadcrumb",
+    "LiveSession",
 ]

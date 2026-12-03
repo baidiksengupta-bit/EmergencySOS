@@ -12,6 +12,8 @@ import {
   Vibration,
   Animated,
   ActivityIndicator,
+  Share,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -19,15 +21,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../src/constants/Colors';
 import { Config } from '../../src/constants/Config';
 import { locationService } from '../../src/services/location';
-import { apiService } from '../../src/services/api';
-import { LocationCoordinates } from '../../src/types';
+import { apiService, NearbyEmergencyService } from '../../src/services/api';
+import { LocationCoordinates, EmergencyContact, EmergencyHistoryItem } from '../../src/types';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
 import { CountdownModal } from '../../src/components/sos/CountdownModal';
 import { AlertConfirmationModal } from '../../src/components/sos/AlertConfirmationModal';
 import { EmergencyPlanSection } from '../../src/components/plan/EmergencyPlanSection';
-import { useSOS } from '../../src/context/SOSContext';
+import { NearestPoliceCard } from '../../src/components/location/NearestPoliceCard';
+import { useSOS, STORAGE_DELETED_CONTACTS } from '../../src/context/SOSContext';
 import { useAuth } from '../../src/context/AuthContext';
-import { EmergencyHistoryItem } from '../../src/types';
+import { triggerEmergencySMS, callEmergency112, EmergencyCoordinates } from '../../src/utils/emergencyDispatch';
+import { getResolvedUserName } from '../../src/utils/userDisplay';
 
 // Bundled Siren Sound Asset (Original high-intensity emergency audio)
 const sirenSoundAsset = require('../../assets/sounds/sos-siren.mp3');
@@ -35,8 +41,8 @@ const sirenSoundAsset = require('../../assets/sounds/sos-siren.mp3');
 const { width } = Dimensions.get('window');
 
 export default function HomeScreen() {
-  const { settings, contacts, history, addDemoAlertRecord, refreshPermissionStatus, themeColors } = useSOS();
-  const { user } = useAuth();
+  const { settings, profile, contacts, history, addDemoAlertRecord, refreshPermissionStatus, themeColors } = useSOS();
+  const { user, isAuthenticated } = useAuth();
 
   // Preloaded Audio Player using Expo's expo-audio
   const sirenPlayer = useAudioPlayer(sirenSoundAsset);
@@ -53,21 +59,34 @@ export default function HomeScreen() {
   const [createdAlertRecord, setCreatedAlertRecord] = useState<EmergencyHistoryItem | null>(null);
   const [isConfirmationModalVisible, setIsConfirmationModalVisible] = useState(false);
 
-  // GPS / Location Permission State
+  // GPS / Location Permission & Nearest Police State
   const [permissionStatus, setPermissionStatus] = useState<'granted' | 'denied' | 'checking'>('checking');
   const [currentLocation, setCurrentLocation] = useState<LocationCoordinates | null>(null);
+  const [nearestPolice, setNearestPolice] = useState<NearbyEmergencyService | null>(null);
+  const [isLoadingNearestPolice, setIsLoadingNearestPolice] = useState(false);
 
   // Backend API Connection State
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
 
-  // Backend SOS Dispatch State & Debounce Ref
+  // Backend SOS Dispatch State & Live Tracking State
+  const [isFetchingGps, setIsFetchingGps] = useState(false);
   const [isSubmittingAlert, setIsSubmittingAlert] = useState(false);
   const [activeBackendAlertId, setActiveBackendAlertId] = useState<number | null>(null);
+  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
+  const [liveTrackingUrl, setLiveTrackingUrl] = useState<string | null>(null);
+  const [liveUpdatesCount, setLiveUpdatesCount] = useState<number>(0);
+  const [dispatchSummary, setDispatchSummary] = useState<string | null>(null);
+  const [backendContacts, setBackendContacts] = useState<EmergencyContact[]>([]);
   const isSubmittingRef = useRef(false);
 
-  // Timers
+  // Timers & Live GPS Watch Subscription Refs
   const countdownTimerRef = useRef<any>(null);
   const elapsedTimerRef = useRef<any>(null);
+  const liveWatchSubRef = useRef<Location.LocationSubscription | null>(null);
+  const liveHeartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const activeLiveSessionIdRef = useRef<string | null>(null);
+  const lastLivePushAtRef = useRef<number>(0);
+  const latestLiveCoordsRef = useRef<EmergencyCoordinates | null>(null);
 
   // Animated Rings for Tactile Pulsing during Simulation / Active SOS
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -142,6 +161,30 @@ export default function HomeScreen() {
     };
   }, []);
 
+  // Preload backend contacts if authenticated and local context contacts are empty
+  useEffect(() => {
+    const loadBackendContactsFallback = async () => {
+      if (!isAuthenticated && !user?.id) return;
+      try {
+        let deletedIds = new Set<number>();
+        const rawDeleted = await AsyncStorage.getItem(STORAGE_DELETED_CONTACTS);
+        if (rawDeleted) {
+          const parsed = JSON.parse(rawDeleted);
+          if (Array.isArray(parsed)) {
+            deletedIds = new Set(parsed);
+          }
+        }
+        const data = await apiService.getContacts(user?.id);
+        if (Array.isArray(data)) {
+          setBackendContacts(data.filter((c) => !deletedIds.has(c.id)));
+        }
+      } catch {
+        // Offline / unreachable; rely on local contacts
+      }
+    };
+    loadBackendContactsFallback();
+  }, [isAuthenticated, user?.id]);
+
   // Configure siren player for continuous looping at full app volume
   useEffect(() => {
     try {
@@ -191,19 +234,56 @@ export default function HomeScreen() {
     }
   };
 
+  const loadNearestPolice = React.useCallback(async (lat: number, lon: number) => {
+    setIsLoadingNearestPolice(true);
+    try {
+      const { nearest } = await locationService.fetchNearestPoliceStation(lat, lon);
+      setNearestPolice(nearest);
+    } catch {
+      // Keep previous or null silently
+    } finally {
+      setIsLoadingNearestPolice(false);
+    }
+  }, []);
+
   const checkGpsStatus = async () => {
     try {
       setPermissionStatus('checking');
+
+      // 1. Instant cached location hydration
+      const cached = await locationService.getCachedCoordinates();
+      if (cached) {
+        setCurrentLocation(cached);
+        loadNearestPolice(cached.latitude, cached.longitude);
+      }
+
       const status = await refreshPermissionStatus();
       if (status === 'granted') {
         setPermissionStatus('granted');
+        // 2. Fast OS last-known fix before balanced current-position refinement
+        const lastKnown = await Location.getLastKnownPositionAsync({});
+        if (lastKnown?.coords) {
+          const fastLoc: LocationCoordinates = {
+            latitude: lastKnown.coords.latitude,
+            longitude: lastKnown.coords.longitude,
+            accuracy: lastKnown.coords.accuracy ?? 25,
+            timestamp: lastKnown.timestamp,
+            status: 'DEGRADED',
+          };
+          setCurrentLocation(fastLoc);
+          if (!cached) {
+            loadNearestPolice(fastLoc.latitude, fastLoc.longitude);
+          }
+        }
         const loc = await locationService.getCurrentLocation();
         setCurrentLocation(loc);
+        loadNearestPolice(loc.latitude, loc.longitude);
       } else {
         setPermissionStatus(status === 'denied' ? 'denied' : 'checking');
-        // Retrieve initial fallback coordinate fix
-        const loc = await locationService.getCurrentLocation();
-        setCurrentLocation(loc);
+        if (!cached) {
+          const loc = await locationService.getCurrentLocation();
+          setCurrentLocation(loc);
+        }
       }
     } catch {
       setPermissionStatus('denied');
@@ -217,6 +297,7 @@ export default function HomeScreen() {
       setPermissionStatus('granted');
       const loc = await locationService.getCurrentLocation();
       setCurrentLocation(loc);
+      loadNearestPolice(loc.latitude, loc.longitude);
       Alert.alert('GPS Connected', 'High precision GPS location is active and ready for emergency broadcasting.');
     } else {
       setPermissionStatus('denied');
@@ -254,8 +335,101 @@ export default function HomeScreen() {
     };
   }, [isCountingDown, countdownValue]);
 
+  const stopLiveLocationStreaming = () => {
+    activeLiveSessionIdRef.current = null;
+    if (liveWatchSubRef.current) {
+      try {
+        liveWatchSubRef.current.remove();
+      } catch (err) {
+        console.warn('Error removing Location.watchPositionAsync subscription:', err);
+      }
+      liveWatchSubRef.current = null;
+    }
+    if (liveHeartbeatTimerRef.current) {
+      clearInterval(liveHeartbeatTimerRef.current);
+      liveHeartbeatTimerRef.current = null;
+    }
+  };
+
+  const pushLiveCoordinateUpdate = async (
+    sessionId: string,
+    coords: EmergencyCoordinates
+  ) => {
+    if (activeLiveSessionIdRef.current !== sessionId) return;
+    lastLivePushAtRef.current = Date.now();
+    try {
+      await apiService.updateLiveSession(sessionId, {
+        lat: coords.latitude,
+        lon: coords.longitude,
+        accuracy: coords.accuracy ?? undefined,
+      });
+      if (activeLiveSessionIdRef.current === sessionId) {
+        setLiveUpdatesCount((prev) => prev + 1);
+      }
+    } catch {
+      // Transient connectivity issue; next 5s update will retry automatically
+    }
+  };
+
+  const startLiveLocationStreaming = async (
+    sessionId: string,
+    initialCoords: EmergencyCoordinates | null
+  ) => {
+    stopLiveLocationStreaming();
+    activeLiveSessionIdRef.current = sessionId;
+    latestLiveCoordsRef.current = initialCoords;
+    lastLivePushAtRef.current = Date.now();
+    setLiveUpdatesCount(0);
+
+    try {
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status === 'granted') {
+        liveWatchSubRef.current = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.High,
+            timeInterval: 5000,
+            distanceInterval: 5,
+          },
+          (position) => {
+            if (activeLiveSessionIdRef.current !== sessionId) return;
+            const nextCoords: EmergencyCoordinates = {
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              accuracy: position.coords.accuracy ?? null,
+            };
+            latestLiveCoordsRef.current = nextCoords;
+            setCurrentLocation({
+              latitude: nextCoords.latitude,
+              longitude: nextCoords.longitude,
+              accuracy: nextCoords.accuracy ?? undefined,
+              address: `${nextCoords.latitude.toFixed(6)}, ${nextCoords.longitude.toFixed(6)}`,
+            });
+
+            if (Date.now() - lastLivePushAtRef.current >= 4500) {
+              pushLiveCoordinateUpdate(sessionId, nextCoords);
+            }
+          }
+        );
+      }
+    } catch (watchErr) {
+      console.warn('Could not start Location.watchPositionAsync stream:', watchErr);
+    }
+
+    // 5-second heartbeat ensures updates still stream every 5s even when stationary
+    liveHeartbeatTimerRef.current = setInterval(() => {
+      if (activeLiveSessionIdRef.current !== sessionId) return;
+      if (
+        latestLiveCoordsRef.current &&
+        Date.now() - lastLivePushAtRef.current >= 4800
+      ) {
+        pushLiveCoordinateUpdate(sessionId, latestLiveCoordsRef.current);
+      }
+    }, 5000);
+  };
+
   const clearAllTimers = () => {
     stopSiren();
+    stopLiveLocationStreaming();
     Vibration.cancel();
     if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
     if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
@@ -294,7 +468,7 @@ export default function HomeScreen() {
   };
 
   // ============================================================================
-  // 3. UI Demonstration Emergency Mode & FastAPI Backend SOS Dispatch
+  // 3. UI Demonstration Emergency Mode, Native SMS Dispatch & FastAPI Backend SOS
   // ============================================================================
   const triggerSimulatedEmergency = async () => {
     // Prevent double-dispatching if user taps repeatedly
@@ -303,6 +477,7 @@ export default function HomeScreen() {
 
     setIsEmergencyActive(true);
     setElapsedSeconds(0);
+    setIsFetchingGps(true);
 
     // Haptic vibration feedback
     if (settings?.vibrate_enabled) {
@@ -314,144 +489,257 @@ export default function HomeScreen() {
       startSiren();
     }
 
-    // Determine latest coordinates & reverse-geocoded address
-    let locAddress = 'Location unavailable';
-    let locLat = 37.78825;
-    let locLon = -122.43240;
-    let locAccuracy: number | null = 10;
-
-    if (permissionStatus === 'granted' && currentLocation) {
-      locLat = currentLocation.latitude;
-      locLon = currentLocation.longitude;
-      locAccuracy = currentLocation.accuracy ?? 10;
-      locAddress =
-        currentLocation.address ||
-        `${currentLocation.latitude.toFixed(6)}, ${currentLocation.longitude.toFixed(6)}`;
-    } else {
-      locAddress = '37.78825° N, 122.43240° W • San Francisco, CA (Default Demo Fix)';
-    }
-
-    const payload = {
-      ...(user?.id ? { user_id: user.id } : {}),
-      latitude: locLat,
-      longitude: locLon,
-      accuracy: locAccuracy || undefined,
-      address: locAddress,
-      message:
-        settings?.custom_emergency_message ||
-        'EMERGENCY SOS: I need immediate assistance! My current location is attached.',
-      location_status: permissionStatus === 'granted' ? 'ACCURATE' : 'DEGRADED',
-      google_maps_url: `https://www.google.com/maps/search/?api=1&query=${locLat},${locLon}`,
-    };
-
-    setIsSubmittingAlert(true);
-
-    try {
-      // Call POST /api/v1/sos/trigger on the FastAPI backend
-      const backendAlert = await apiService.triggerSOS(payload);
-      setActiveBackendAlertId(backendAlert.id);
-
-      // Create persistent local history record linked with the real backend alert ID
-      const record = await addDemoAlertRecord({
-        address: locAddress,
-        latitude: locLat,
-        longitude: locLon,
-        accuracy: locAccuracy,
-        alert_id: backendAlert.id,
-        contacts_notified_count: backendAlert.contacts_alerted_count || contacts.length,
-        notes: `Successfully transmitted to FastAPI backend (#${backendAlert.id}). Status: ${backendAlert.status}`,
-        status: backendAlert.status || 'TRIGGERED',
-        google_maps_url: payload.google_maps_url,
-      });
-
-      setCreatedAlertRecord(record);
-      setIsConfirmationModalVisible(true);
-    } catch (backendErr: any) {
-      console.warn('Backend SOS trigger failed, saving local record:', backendErr);
-
-      // On failure, ALWAYS preserve the local demo record so no incident is lost!
-      const fallbackRecord = await addDemoAlertRecord({
-        address: locAddress,
-        latitude: permissionStatus === 'granted' ? locLat : null,
-        longitude: permissionStatus === 'granted' ? locLon : null,
-        accuracy: permissionStatus === 'granted' ? locAccuracy : null,
-        notes: 'Recorded locally. Backend unreachable: ' + (backendErr?.message || 'Network error'),
-        status: 'Demo Alert (Offline)',
-        google_maps_url: payload.google_maps_url,
-      });
-
-      setCreatedAlertRecord(fallbackRecord);
-
-      // Show user-friendly error dialog with Retry option
-      Alert.alert(
-        'Backend Dispatch Offline',
-        `Could not reach the FastAPI backend server (${Config.API_BASE_URL}). Your emergency alert has been securely preserved in your local incident history.`,
-        [
-          {
-            text: 'View Local Alert',
-            style: 'cancel',
-            onPress: () => setIsConfirmationModalVisible(true),
-          },
-          {
-            text: 'Retry Broadcast',
-            style: 'default',
-            onPress: async () => {
-              try {
-                setIsSubmittingAlert(true);
-                const retryAlert = await apiService.triggerSOS(payload);
-                setActiveBackendAlertId(retryAlert.id);
-                fallbackRecord.alert_id = retryAlert.id;
-                setCreatedAlertRecord({ ...fallbackRecord, alert_id: retryAlert.id });
-                setIsConfirmationModalVisible(true);
-                Alert.alert('Broadcast Success', `Emergency Alert #${retryAlert.id} dispatched to backend!`);
-              } catch (retryErr: any) {
-                Alert.alert(
-                  'Retry Failed',
-                  retryErr?.message || 'Server still unreachable. Local record remains saved.'
-                );
-                setIsConfirmationModalVisible(true);
-              } finally {
-                setIsSubmittingAlert(false);
-              }
-            },
-          },
-        ]
-      );
-    } finally {
-      isSubmittingRef.current = false;
-      setIsSubmittingAlert(false);
-    }
-
-    // Start elapsed active timer
+    // Start elapsed active timer immediately
     if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
     elapsedTimerRef.current = setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
+
+    // Resolve the user's currently loaded emergency contacts and display name
+    const activeContacts = contacts.length > 0 ? contacts : backendContacts;
+    const resolvedUserName = getResolvedUserName(profile, user);
+    const fallbackCoords: EmergencyCoordinates | null = currentLocation
+      ? {
+          latitude: currentLocation.latitude,
+          longitude: currentLocation.longitude,
+          accuracy: currentLocation.accuracy ?? null,
+        }
+      : null;
+
+    setDispatchSummary(null);
+    setLiveSessionId(null);
+    setLiveTrackingUrl(null);
+    setLiveUpdatesCount(0);
+
+    try {
+      const dispatchResult = await triggerEmergencySMS(
+        activeContacts,
+        async (coords: EmergencyCoordinates | null, liveSession) => {
+          setIsFetchingGps(false);
+
+          if (liveSession?.session_id) {
+            setLiveSessionId(liveSession.session_id);
+            setLiveTrackingUrl(liveSession.tracking_url || null);
+            startLiveLocationStreaming(liveSession.session_id, coords);
+          }
+
+          // Determine latest coordinates & reverse-geocoded address
+          let locAddress = 'Location unavailable';
+          let locLat = 37.78825;
+          let locLon = -122.43240;
+          let locAccuracy: number | null = 10;
+          let hasLiveGpsFix = false;
+
+          if (coords) {
+            hasLiveGpsFix = true;
+            locLat = coords.latitude;
+            locLon = coords.longitude;
+            locAccuracy = coords.accuracy ?? 10;
+            locAddress =
+              currentLocation?.address &&
+              Math.abs(currentLocation.latitude - coords.latitude) < 0.0005 &&
+              Math.abs(currentLocation.longitude - coords.longitude) < 0.0005
+                ? currentLocation.address
+                : `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+            setPermissionStatus('granted');
+            setCurrentLocation({
+              latitude: locLat,
+              longitude: locLon,
+              accuracy: locAccuracy ?? undefined,
+              address: locAddress,
+            });
+          } else if (permissionStatus === 'granted' && currentLocation) {
+            hasLiveGpsFix = true;
+            locLat = currentLocation.latitude;
+            locLon = currentLocation.longitude;
+            locAccuracy = currentLocation.accuracy ?? 10;
+            locAddress =
+              currentLocation.address ||
+              `${currentLocation.latitude.toFixed(6)}, ${currentLocation.longitude.toFixed(6)}`;
+          } else {
+            locAddress = 'Location unavailable';
+          }
+
+          const payload = {
+            ...(user?.id ? { user_id: user.id } : {}),
+            ...(liveSession?.session_id ? { live_session_id: liveSession.session_id } : {}),
+            latitude: locLat,
+            longitude: locLon,
+            accuracy: locAccuracy || undefined,
+            address: locAddress,
+            message:
+              settings?.custom_emergency_message ||
+              'EMERGENCY SOS: I need immediate assistance! My current location is attached.',
+            location_status: hasLiveGpsFix ? 'ACCURATE' : 'DEGRADED',
+            google_maps_url: `https://www.google.com/maps/search/?api=1&query=${locLat},${locLon}`,
+          };
+
+          setIsSubmittingAlert(true);
+
+          try {
+            // Call POST /api/v1/sos/trigger on the FastAPI backend
+            const backendAlert = await apiService.triggerSOS(payload);
+            setActiveBackendAlertId(backendAlert.id);
+
+            const waStatus = liveSession?.whatsapp_delivery?.delivery_status;
+            const waNote =
+              waStatus === 'ACCEPTED'
+                ? ' WhatsApp alert sent.'
+                : waStatus === 'UNCONFIGURED'
+                ? ' WhatsApp provider not yet configured.'
+                : '';
+
+            // Create persistent local history record linked with the real backend alert ID
+            const record = await addDemoAlertRecord({
+              address: locAddress,
+              latitude: locLat,
+              longitude: locLon,
+              accuracy: locAccuracy,
+              alert_id: backendAlert.id,
+              contacts_notified_count: backendAlert.contacts_alerted_count || activeContacts.length,
+              notes: `SOS #${backendAlert.id} active.${liveSession?.tracking_url ? ` Live map: ${liveSession.tracking_url}.` : ''}${waNote}`,
+              status: backendAlert.status || 'TRIGGERED',
+              google_maps_url: liveSession?.tracking_url || payload.google_maps_url,
+            });
+
+            setCreatedAlertRecord(record);
+            setIsConfirmationModalVisible(true);
+          } catch (backendErr: any) {
+            console.warn('Backend SOS trigger failed, saving local record:', backendErr);
+
+            // On failure, ALWAYS preserve the local record so no incident is lost!
+            const fallbackRecord = await addDemoAlertRecord({
+              address: locAddress,
+              latitude: hasLiveGpsFix ? locLat : null,
+              longitude: hasLiveGpsFix ? locLon : null,
+              accuracy: hasLiveGpsFix ? locAccuracy : null,
+              notes: 'Recorded locally. Backend unreachable: ' + (backendErr?.message || 'Network error'),
+              status: 'Local Alert (Offline)',
+              google_maps_url: liveSession?.tracking_url || payload.google_maps_url,
+            });
+
+            setCreatedAlertRecord(fallbackRecord);
+
+            // Show user-friendly error dialog with Retry option
+            Alert.alert(
+              'Backend Dispatch Offline',
+              `Could not reach the FastAPI backend server (${Config.API_BASE_URL}). Your emergency alert has been securely preserved in your local incident history.`,
+              [
+                {
+                  text: 'View Local Alert',
+                  style: 'cancel',
+                  onPress: () => setIsConfirmationModalVisible(true),
+                },
+                {
+                  text: 'Retry Broadcast',
+                  style: 'default',
+                  onPress: async () => {
+                    try {
+                      setIsSubmittingAlert(true);
+                      const retryAlert = await apiService.triggerSOS(payload);
+                      setActiveBackendAlertId(retryAlert.id);
+                      fallbackRecord.alert_id = retryAlert.id;
+                      setCreatedAlertRecord({ ...fallbackRecord, alert_id: retryAlert.id });
+                      setIsConfirmationModalVisible(true);
+                      Alert.alert('Broadcast Success', `Emergency Alert #${retryAlert.id} dispatched to backend!`);
+                    } catch (retryErr: any) {
+                      Alert.alert(
+                        'Retry Failed',
+                        retryErr?.message || 'Server still unreachable. Local record remains saved.'
+                      );
+                      setIsConfirmationModalVisible(true);
+                    } finally {
+                      setIsSubmittingAlert(false);
+                    }
+                  },
+                },
+              ]
+            );
+          } finally {
+            setIsSubmittingAlert(false);
+          }
+        },
+        {
+          userId: user?.id,
+          userName: resolvedUserName,
+          fallbackCoords,
+        }
+      );
+
+      const smsLabel =
+        dispatchResult.smsMethod === 'silent_native'
+          ? `Silent SMS sent to ${dispatchResult.recipientCount} contact(s)`
+          : dispatchResult.smsMethod === 'expo_sms'
+          ? `SMS composer opened for ${dispatchResult.recipientCount} contact(s)`
+          : dispatchResult.smsMethod === 'linking_fallback'
+          ? `Messaging fallback launched for ${dispatchResult.recipientCount} contact(s)`
+          : 'No SMS contacts notified';
+
+      const waDelivery = dispatchResult.liveSession?.whatsapp_delivery;
+      const waLabel =
+        waDelivery?.delivery_status === 'ACCEPTED'
+          ? ` • WhatsApp sent (${waDelivery.confirmed_count})`
+          : '';
+
+      setDispatchSummary(`${smsLabel}${waLabel}`);
+    } finally {
+      setIsFetchingGps(false);
+      isSubmittingRef.current = false;
+      setIsSubmittingAlert(false);
+    }
+  };
+
+  const handleShareTrackingLink = async () => {
+    if (!liveTrackingUrl) return;
+    try {
+      await Share.share({
+        message: `LIVE SOS TRACKING: Follow my real-time location here: ${liveTrackingUrl}`,
+        url: liveTrackingUrl,
+      });
+    } catch (err) {
+      console.warn('Could not share live tracking URL:', err);
+    }
   };
 
   const handleCancelEmergency = () => {
     Alert.alert(
-      'Stand Down Emergency SOS?',
-      'This will safely end the simulated emergency broadcast and return to standby.',
+      'End Live SOS?',
+      'This will stop live GPS location streaming, silence the siren, and mark the active SOS session as ended.',
       [
         { text: 'Keep Active', style: 'cancel' },
         {
-          text: 'Stand Down / Reset',
+          text: 'End SOS',
           style: 'destructive',
           onPress: async () => {
+            const sessionToStop = activeLiveSessionIdRef.current || liveSessionId;
+            const alertToCancel = activeBackendAlertId;
+
             clearAllTimers();
             stopSiren();
             setIsEmergencyActive(false);
             setElapsedSeconds(0);
-            if (activeBackendAlertId) {
+            setLiveSessionId(null);
+            setLiveTrackingUrl(null);
+            setLiveUpdatesCount(0);
+            setDispatchSummary(null);
+            setActiveBackendAlertId(null);
+
+            if (sessionToStop) {
               try {
-                await apiService.cancelSOS(activeBackendAlertId, {
-                  reason: 'User cancelled - Stand down',
+                await apiService.stopLiveSession(sessionToStop);
+              } catch (e) {
+                console.warn('Could not notify backend to stop live session:', e);
+              }
+            }
+
+            if (alertToCancel) {
+              try {
+                await apiService.cancelSOS(alertToCancel, {
+                  reason: 'User ended live SOS session',
                 });
               } catch (e) {
                 console.warn('Could not notify backend of cancellation:', e);
               }
-              setActiveBackendAlertId(null);
             }
           },
         },
@@ -611,31 +899,72 @@ export default function HomeScreen() {
         </TouchableOpacity>
 
         {/* ==================================================================== */}
-        {/* ACTIVE EMERGENCY BANNER (Shown during simulated SOS)                 */}
+        {/* LIVE SOS TRACKING BANNER (Shown while SOS & GPS streaming active)    */}
         {/* ==================================================================== */}
         {isEmergencyActive && (
           <View style={styles.activeSimulationBanner}>
             <View style={styles.activeBannerTop}>
               <View style={styles.activeBannerTitleGroup}>
                 <View style={styles.redPulseDot} />
-                <Text style={styles.activeBannerTitle}>EMERGENCY SIMULATION ACTIVE</Text>
+                <Text style={styles.activeBannerTitle}>LIVE SOS TRACKING ACTIVE</Text>
               </View>
               <Text style={styles.activeTimerText}>{formatTimer(elapsedSeconds)}</Text>
             </View>
 
-            {isSubmittingAlert ? (
+            {isFetchingGps ? (
               <View style={styles.submittingRow}>
                 <ActivityIndicator size="small" color={Colors.white} />
                 <Text style={styles.submittingText}>
-                  Broadcasting SOS alert to FastAPI backend...
+                  Locking live GPS coordinates &amp; starting tracking link...
+                </Text>
+              </View>
+            ) : isSubmittingAlert ? (
+              <View style={styles.submittingRow}>
+                <ActivityIndicator size="small" color={Colors.white} />
+                <Text style={styles.submittingText}>
+                  Broadcasting SOS alert &amp; live GPS stream...
                 </Text>
               </View>
             ) : (
               <Text style={styles.activeBannerDesc}>
-                {activeBackendAlertId
-                  ? `Active Backend Alert #${activeBackendAlertId} • Coordinates broadcasted to contacts network.`
-                  : 'Simulated coordinates broadcasted to contacts network. Real emergency services and SMS calls are disabled.'}
+                {dispatchSummary ||
+                  (activeBackendAlertId
+                    ? `Active Backend Alert #${activeBackendAlertId} • Live GPS updates streaming every 5s.`
+                    : 'Emergency alert active • Streaming live GPS updates every 5s.')}
               </Text>
+            )}
+
+            {liveTrackingUrl && (
+              <View style={styles.trackingLinkBox}>
+                <View style={styles.trackingLinkHeader}>
+                  <Ionicons name="radio" size={14} color={Colors.success} />
+                  <Text style={styles.trackingLinkLabel}>
+                    Shareable Live Tracking Link
+                    {liveUpdatesCount > 0 ? ` • ${liveUpdatesCount} GPS updates` : ''}
+                  </Text>
+                </View>
+                <Text style={styles.trackingUrlText} selectable numberOfLines={2}>
+                  {liveTrackingUrl}
+                </Text>
+                <View style={styles.trackingLinkActions}>
+                  <TouchableOpacity
+                    style={styles.trackingActionBtn}
+                    onPress={handleShareTrackingLink}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="share-social" size={14} color={Colors.white} />
+                    <Text style={styles.trackingActionBtnText}>Share Link</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.trackingActionBtnSecondary}
+                    onPress={() => Linking.openURL(liveTrackingUrl)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="map" size={14} color={Colors.white} />
+                    <Text style={styles.trackingActionBtnText}>Open Live Map</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
             )}
 
             <View style={styles.activeActionsRow}>
@@ -643,9 +972,11 @@ export default function HomeScreen() {
                 style={styles.standDownBtn}
                 onPress={handleCancelEmergency}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="End SOS"
               >
                 <Ionicons name="stop-circle" size={16} color={Colors.white} />
-                <Text style={styles.standDownBtnText}>STAND DOWN / RESET</Text>
+                <Text style={styles.standDownBtnText}>End SOS</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -703,11 +1034,15 @@ export default function HomeScreen() {
             accessibilityHint="Activates simulated emergency SOS broadcast"
           >
             <View style={styles.buttonInnerContent}>
-              <Ionicons
-                name={isEmergencyActive ? 'radio' : 'alert-circle'}
-                size={38}
-                color={Colors.white}
-              />
+              {isFetchingGps ? (
+                <ActivityIndicator size="large" color={Colors.white} />
+              ) : (
+                <Ionicons
+                  name={isEmergencyActive ? 'radio' : 'alert-circle'}
+                  size={38}
+                  color={Colors.white}
+                />
+              )}
               <Text
                 style={[
                   styles.sosButtonText,
@@ -716,14 +1051,18 @@ export default function HomeScreen() {
                 numberOfLines={1}
                 adjustsFontSizeToFit={true}
               >
-                {isEmergencyActive ? 'ACTIVE' : 'SOS'}
+                {isFetchingGps ? 'GPS...' : isEmergencyActive ? 'ACTIVE' : 'SOS'}
               </Text>
               <Text
                 style={styles.sosButtonSub}
                 numberOfLines={1}
                 adjustsFontSizeToFit={true}
               >
-                {isEmergencyActive ? 'SIMULATING' : 'TOUCH FOR HELP'}
+                {isFetchingGps
+                  ? 'LOCATING'
+                  : isEmergencyActive
+                  ? 'SIMULATING'
+                  : 'TOUCH FOR HELP'}
               </Text>
             </View>
           </TouchableOpacity>
@@ -735,11 +1074,65 @@ export default function HomeScreen() {
         <View style={styles.instructionBlock}>
           <Text style={[styles.pressForEmergencyText, { color: themeColors.textPrimary }]}>Press for Emergency</Text>
           <Text style={[styles.instructionSubtext, { color: themeColors.textSecondary }]}>
-            {isEmergencyActive
+            {isFetchingGps
+              ? 'Fetching live GPS location & preparing emergency SMS...'
+              : isEmergencyActive
               ? 'Tap button to stand down simulation • You are safe'
-              : 'Tap to initiate 5-second countdown • UI Demonstration'}
+              : 'Tap to initiate 5-second countdown • Sends SMS & logs SOS'}
           </Text>
         </View>
+
+        {/* ==================================================================== */}
+        {/* DIRECT EMERGENCY HELPLINE: Call 112                                  */}
+        {/* ==================================================================== */}
+        <TouchableOpacity
+          activeOpacity={0.82}
+          onPress={callEmergency112}
+          style={[
+            styles.call112Button,
+            {
+              backgroundColor: themeColors.isDark ? '#142042' : '#FEF2F2',
+              borderColor: themeColors.emergencyPrimary,
+            },
+          ]}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Call 112 Emergency Helpline"
+          accessibilityHint="Opens the native phone dialer pre-filled with 112"
+        >
+          <View style={styles.call112Left}>
+            <View style={styles.call112IconBadge}>
+              <Ionicons name="call" size={20} color={Colors.white} />
+            </View>
+            <View style={styles.call112TextGroup}>
+              <Text style={[styles.call112Title, { color: themeColors.textPrimary }]}>
+                Call 112 (Emergency Helpline)
+              </Text>
+              <Text style={[styles.call112Subtitle, { color: themeColors.textSecondary }]}>
+                Direct dial national emergency services
+              </Text>
+            </View>
+          </View>
+          <View style={styles.call112DialPill}>
+            <Text style={styles.call112DialPillText}>DIAL 112</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* ==================================================================== */}
+        {/* NEAREST POLICE STATION CARD (Overpass 5km + Haversine + Google Maps) */}
+        {/* ==================================================================== */}
+        {(nearestPolice || isLoadingNearestPolice) && (
+          <NearestPoliceCard
+            station={nearestPolice}
+            isLoading={isLoadingNearestPolice}
+            themeColors={themeColors}
+            onRetry={
+              currentLocation
+                ? () => loadNearestPolice(currentLocation.latitude, currentLocation.longitude)
+                : undefined
+            }
+          />
+        )}
 
         {/* ==================================================================== */}
         {/* EMERGENCY PLAN: Setup Checklist & Readiness Status                   */}
@@ -826,11 +1219,11 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* Footer Demonstration Notice */}
+        {/* Footer Dispatch Notice */}
         <View style={styles.footerNoteBox}>
           <Ionicons name="information-circle-outline" size={16} color={Colors.slate400} />
           <Text style={styles.footerNoteText}>
-            Safety Demonstration Mode • Real emergency calls and SMS broadcasts are disabled.
+            Live SOS Tracking • Emergency SMS, WhatsApp alerts &amp; 112 dialer ready.
           </Text>
         </View>
       </ScrollView>
@@ -1159,15 +1552,78 @@ const styles = StyleSheet.create({
   },
   activeActionsRow: {
     flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  trackingLinkBox: {
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.25)',
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 12,
+  },
+  trackingLinkHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  trackingLinkLabel: {
+    color: '#CBD5E1',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  trackingUrlText: {
+    color: '#38BDF8',
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  trackingLinkActions: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  trackingActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#0284C7',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  trackingActionBtnSecondary: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  trackingActionBtnText: {
+    color: Colors.white,
+    fontSize: 11,
+    fontWeight: '700',
   },
   standDownBtn: {
     backgroundColor: Colors.emergency.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 8,
+    alignSelf: 'center',
+    minWidth: 160,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 10,
   },
   standDownBtnText: {
     color: Colors.white,
@@ -1254,7 +1710,7 @@ const styles = StyleSheet.create({
   // 5. Text Below Button: "Press for Emergency"
   instructionBlock: {
     alignItems: 'center',
-    marginBottom: 26,
+    marginBottom: 18,
   },
   pressForEmergencyText: {
     fontSize: 20,
@@ -1267,6 +1723,70 @@ const styles = StyleSheet.create({
     color: Colors.slate400,
     marginTop: 4,
     textAlign: 'center',
+  },
+
+  // 5b. Call 112 (Emergency Helpline) Button
+  call112Button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#142042',
+    borderWidth: 1.5,
+    borderColor: Colors.emergency.light,
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    marginBottom: 24,
+    shadowColor: Colors.emergency.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  call112Left: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+    marginRight: 10,
+  },
+  call112IconBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: Colors.emergency.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+    flexShrink: 0,
+  },
+  call112TextGroup: {
+    flex: 1,
+    minWidth: 0,
+  },
+  call112Title: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.white,
+  },
+  call112Subtitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.slate400,
+    marginTop: 2,
+  },
+  call112DialPill: {
+    backgroundColor: Colors.emergency.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    flexShrink: 0,
+  },
+  call112DialPillText: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: Colors.white,
+    letterSpacing: 0.6,
   },
 
   // 6. Safety Shortcuts Section

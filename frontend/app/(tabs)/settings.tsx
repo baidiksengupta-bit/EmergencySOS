@@ -20,6 +20,8 @@ import { Input } from '../../src/components/common/Input';
 import { Button } from '../../src/components/common/Button';
 import { EmergencyPlanSection } from '../../src/components/plan/EmergencyPlanSection';
 import { useSOS } from '../../src/context/SOSContext';
+import { useAuth } from '../../src/context/AuthContext';
+import { getResolvedUserName, getSafeAvatarInitials } from '../../src/utils/userDisplay';
 import { CountdownDuration, AppTheme } from '../../src/types';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -68,10 +70,13 @@ export default function SettingsScreen() {
     updateSettings,
     resetDemoData,
   } = useSOS();
+  const { user: authUser, updateProfile: updateAuthProfile } = useAuth();
+
+  const resolvedProfileName = getResolvedUserName(profile, authUser);
 
   // Modal State for Profile Editing
   const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
-  const [profileName, setProfileName] = useState(profile.full_name);
+  const [profileName, setProfileName] = useState(resolvedProfileName === 'User' ? '' : resolvedProfileName);
   const [medicalNotes, setMedicalNotes] = useState(profile.medical_notes || '');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -88,25 +93,33 @@ export default function SettingsScreen() {
   }, [settings?.custom_emergency_message]);
 
   const openEditProfileModal = () => {
-    setProfileName(profile.full_name);
+    setProfileName(resolvedProfileName === 'User' ? '' : resolvedProfileName);
     setMedicalNotes(profile.medical_notes || '');
     setFormError(null);
     setIsEditProfileModalOpen(true);
   };
 
   const handleSaveProfile = async () => {
-    if (!profileName.trim() || profileName.trim().length < 2) {
+    const trimmedName = profileName.trim();
+    if (!trimmedName || trimmedName.length < 2) {
       setFormError('Please enter a valid name (at least 2 characters).');
       return;
     }
 
     await updateProfile({
-      full_name: profileName.trim(),
+      full_name: trimmedName,
       medical_notes: medicalNotes.trim() || undefined,
     });
 
+    if (authUser) {
+      await updateAuthProfile({
+        full_name: trimmedName,
+        medical_notes: medicalNotes.trim() || undefined,
+      });
+    }
+
     setIsEditProfileModalOpen(false);
-    Alert.alert('Profile Saved', 'Your local emergency profile has been updated.');
+    Alert.alert('Profile Saved', 'Your emergency profile has been updated.');
   };
 
   const handleSelectCountdown = async (duration: CountdownDuration) => {
@@ -188,22 +201,19 @@ export default function SettingsScreen() {
         <Card variant="navy" style={styles.profileCard}>
           <View style={styles.profileHeaderRow}>
             {/* Avatar Circle */}
-            <View style={styles.avatarCircle} accessible={true} accessibilityLabel={`Profile avatar for ${profile.full_name}`}>
+            <View style={styles.avatarCircle} accessible={true} accessibilityLabel={`Profile avatar for ${resolvedProfileName}`}>
               <Text style={styles.avatarText}>
-                {profile.full_name
-                  .split(' ')
-                  .map((n) => n[0])
-                  .join('')
-                  .substring(0, 2)
-                  .toUpperCase()}
+                {getSafeAvatarInitials(resolvedProfileName, 'U')}
               </Text>
             </View>
 
             {/* Profile Info */}
             <View style={styles.profileInfoCol}>
-              <Text style={[styles.profileName, { color: themeColors.textPrimary }]}>{profile.full_name}</Text>
+              <Text style={[styles.profileName, { color: themeColors.textPrimary }]}>
+                {resolvedProfileName}
+              </Text>
               <Text style={[styles.profileRole, { color: themeColors.textSecondary }]}>
-                EmergencySOS User • Own Account Profile
+                {authUser?.email ? `${authUser.email} • EmergencySOS Profile` : 'EmergencySOS User • Own Account Profile'}
               </Text>
             </View>
 
@@ -559,7 +569,7 @@ export default function SettingsScreen() {
             onPress={() => router.push('/welcome')}
             icon={<Ionicons name="book-outline" size={18} color={Colors.white} />}
             textStyle={{ color: Colors.white }}
-            style={{ marginTop: 14 }}
+            style={styles.fullWidthCenteredBtn}
             accessibilityLabel="Replay Onboarding Guide"
           />
 
@@ -615,7 +625,7 @@ export default function SettingsScreen() {
 
                 <Input
                   label="Full Name *"
-                  placeholder="e.g. Alex Morgan"
+                  placeholder="e.g. Enter your full name"
                   icon="person-outline"
                   value={profileName}
                   onChangeText={(val) => {
@@ -640,13 +650,13 @@ export default function SettingsScreen() {
                     title="Cancel"
                     variant="outline"
                     onPress={() => setIsEditProfileModalOpen(false)}
-                    style={{ flex: 1, marginRight: 8 }}
+                    style={styles.modalActionBtn}
                   />
                   <Button
                     title="Save Profile"
                     variant="danger"
                     onPress={handleSaveProfile}
-                    style={{ flex: 1, marginLeft: 8 }}
+                    style={styles.modalActionBtn}
                   />
                 </View>
               </View>
@@ -900,14 +910,16 @@ const styles = StyleSheet.create({
   messageActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     marginTop: 10,
     gap: 10,
   },
   resetMsgBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
+    justifyContent: 'center',
+    paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 8,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
@@ -921,9 +933,11 @@ const styles = StyleSheet.create({
     marginLeft: 5,
   },
   saveMsgBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
+    justifyContent: 'center',
+    paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 8,
     backgroundColor: Colors.emergency.primary,
@@ -1119,8 +1133,19 @@ const styles = StyleSheet.create({
     fontFamily: 'monospace',
     color: Colors.slate400,
   },
+  fullWidthCenteredBtn: {
+    marginTop: 14,
+    width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   resetBtn: {
     marginTop: 16,
+    width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
     borderColor: 'rgba(220, 38, 38, 0.4)',
     backgroundColor: 'rgba(220, 38, 38, 0.08)',
   },
@@ -1204,6 +1229,15 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
     marginTop: 8,
+  },
+  modalActionBtn: {
+    flex: 1,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

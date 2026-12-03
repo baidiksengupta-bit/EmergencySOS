@@ -23,6 +23,12 @@ from app.schemas.location import (
     LocationBreadcrumbCreate,
     LocationBreadcrumbResponse,
 )
+from app.schemas.live_session import (
+    LiveSessionStartRequest,
+    LiveSessionStartResponse,
+    LiveSessionUpdateRequest,
+    LiveSessionStatusResponse,
+)
 
 __all__ = [
     "UserBase",
@@ -42,4 +48,8 @@ __all__ = [
     "AlertDetailResponse",
     "LocationBreadcrumbCreate",
     "LocationBreadcrumbResponse",
+    "LiveSessionStartRequest",
+    "LiveSessionStartResponse",
+    "LiveSessionUpdateRequest",
+    "LiveSessionStatusResponse",
 ]

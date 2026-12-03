@@ -46,6 +46,17 @@ class Settings(BaseSettings):
     GOOGLE_MAPS_API_KEY: str = ""
     FIREBASE_CREDENTIALS_PATH: str = ""
 
+    # Server-Side WhatsApp Dispatch Configuration
+    # Supported WHATSAPP_PROVIDER values: "twilio", "meta" (or "cloud_api"), "callmebot"
+    WHATSAPP_PROVIDER: str = ""
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_WHATSAPP_FROM: str = ""
+    WHATSAPP_CLOUD_ACCESS_TOKEN: str = ""
+    WHATSAPP_CLOUD_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_CLOUD_API_VERSION: str = "v21.0"
+    CALLMEBOT_API_KEY: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

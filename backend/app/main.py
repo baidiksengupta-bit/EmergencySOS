@@ -5,6 +5,7 @@ from app.core.config import settings
 from app.core.database import Base, engine
 import app.models  # Ensure all SQLAlchemy models are registered
 from app.api.v1.api import api_router
+from app.api.v1.endpoints.live_tracking import live_router, track_router
 
 
 @asynccontextmanager
@@ -39,6 +40,8 @@ app.add_middleware(
 
 # Register API routers
 app.include_router(api_router, prefix=settings.API_V1_STR)
+app.include_router(live_router, prefix="/sos", tags=["Live Tracking"], include_in_schema=False)
+app.include_router(track_router, tags=["Live Tracking"])
 
 
 @app.get("/health", tags=["Health"], include_in_schema=False)

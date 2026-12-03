@@ -21,8 +21,8 @@ import { Ionicons } from '@expo/vector-icons';
 export default function LoginScreen() {
   const { login, continueInDemoMode, isLoading, authError, clearAuthError } = useAuth();
 
-  const [identifier, setIdentifier] = useState('alex.morgan@emergencysos.org');
-  const [password, setPassword] = useState('emergency123');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
   const activeError = localError || authError;
@@ -67,7 +67,7 @@ export default function LoginScreen() {
   };
 
   const fillDemoAccount = () => {
-    setIdentifier('alex.morgan@emergencysos.org');
+    setIdentifier('user@emergencysos.org');
     setPassword('EmergencySecret2026');
     setLocalError(null);
     clearAuthError();
@@ -174,6 +174,7 @@ export default function LoginScreen() {
               size="md"
               onPress={handleContinueDemo}
               icon={<Ionicons name="flash-outline" size={18} color={Colors.white} />}
+              style={styles.submitBtn}
             />
           </View>
 
@@ -292,6 +293,9 @@ const styles = StyleSheet.create({
   },
   submitBtn: {
     width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   dividerRow: {
     flexDirection: 'row',
