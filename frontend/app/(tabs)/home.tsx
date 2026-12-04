@@ -34,6 +34,11 @@ import { useSOS, STORAGE_DELETED_CONTACTS } from '../../src/context/SOSContext';
 import { useAuth } from '../../src/context/AuthContext';
 import { triggerEmergencySMS, callEmergency112, EmergencyCoordinates } from '../../src/utils/emergencyDispatch';
 import { getResolvedUserName } from '../../src/utils/userDisplay';
+import {
+  startBackgroundSosLocationUpdates,
+  stopBackgroundSosLocationUpdates,
+  getPersistedActiveLiveSession,
+} from '../../src/tasks/backgroundLocationTask';
 
 // Bundled Siren Sound Asset (Original high-intensity emergency audio)
 const sirenSoundAsset = require('../../assets/sounds/sos-siren.mp3');
@@ -136,6 +141,42 @@ export default function HomeScreen() {
   useEffect(() => {
     checkGpsStatus();
     checkBackendHealth();
+
+    // Restore active background SOS live session if user reopened the app
+    const restoreActiveLiveSession = async () => {
+      const { sessionId, trackingUrl } = await getPersistedActiveLiveSession();
+      if (!sessionId) return;
+      try {
+        const statusRes = await apiService.getLiveSessionStatus(sessionId);
+        if (!statusRes.is_active) {
+          await stopBackgroundSosLocationUpdates();
+          return;
+        }
+      } catch {
+        // Offline when reopening — keep banner visible so user can still End SOS
+      }
+
+      setIsEmergencyActive(true);
+      setLiveSessionId(sessionId);
+      setLiveTrackingUrl(trackingUrl);
+      setDispatchSummary('Background GPS tracking restored');
+      startLiveLocationStreaming(
+        sessionId,
+        currentLocation
+          ? {
+              latitude: currentLocation.latitude,
+              longitude: currentLocation.longitude,
+              accuracy: currentLocation.accuracy ?? null,
+            }
+          : null,
+        trackingUrl
+      );
+      if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1);
+      }, 1000);
+    };
+    restoreActiveLiveSession();
 
     // Periodically poll backend health every 15 seconds
     const statusInterval = setInterval(() => {
@@ -373,13 +414,20 @@ export default function HomeScreen() {
 
   const startLiveLocationStreaming = async (
     sessionId: string,
-    initialCoords: EmergencyCoordinates | null
+    initialCoords: EmergencyCoordinates | null,
+    trackingUrl?: string | null
   ) => {
     stopLiveLocationStreaming();
     activeLiveSessionIdRef.current = sessionId;
     latestLiveCoordsRef.current = initialCoords;
     lastLivePushAtRef.current = Date.now();
     setLiveUpdatesCount(0);
+
+    // Start background OS task + foreground service notification so streaming continues
+    // even when the app is minimized or closed.
+    startBackgroundSosLocationUpdates(sessionId, trackingUrl).catch((bgErr) => {
+      console.warn('Could not start background SOS location updates:', bgErr);
+    });
 
     try {
       const { status } = await Location.getForegroundPermissionsAsync();
@@ -520,7 +568,11 @@ export default function HomeScreen() {
           if (liveSession?.session_id) {
             setLiveSessionId(liveSession.session_id);
             setLiveTrackingUrl(liveSession.tracking_url || null);
-            startLiveLocationStreaming(liveSession.session_id, coords);
+            startLiveLocationStreaming(
+              liveSession.session_id,
+              coords,
+              liveSession.tracking_url
+            );
           }
 
           // Determine latest coordinates & reverse-geocoded address
@@ -716,6 +768,7 @@ export default function HomeScreen() {
 
             clearAllTimers();
             stopSiren();
+            await stopBackgroundSosLocationUpdates();
             setIsEmergencyActive(false);
             setElapsedSeconds(0);
             setLiveSessionId(null);

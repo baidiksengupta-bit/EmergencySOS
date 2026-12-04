@@ -2,6 +2,7 @@ import React from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import '../src/tasks/backgroundLocationTask';
 import { AuthProvider } from '../src/context/AuthContext';
 import { SOSProvider } from '../src/context/SOSContext';
 
