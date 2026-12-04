@@ -19,28 +19,11 @@ import { Card } from '../../src/components/common/Card';
 import { Badge } from '../../src/components/common/Badge';
 import { Button } from '../../src/components/common/Button';
 import { NearestPoliceCard } from '../../src/components/location/NearestPoliceCard';
+import { LeafletMapView } from '../../src/components/location/LeafletMapView';
 import { Ionicons } from '@expo/vector-icons';
 import { useSOS } from '../../src/context/SOSContext';
 import { apiService, NearbyEmergencyService } from '../../src/services/api';
 import { locationService, haversineDistanceKm, formatDistanceAway } from '../../src/services/location';
-
-// Dynamically import react-native-maps for native platforms; handle web gracefully
-let MapView: any = null;
-let Marker: any = null;
-let Polyline: any = null;
-let PROVIDER_DEFAULT: any = null;
-
-if (Platform.OS !== 'web') {
-  try {
-    const Maps = require('react-native-maps');
-    MapView = Maps.default || Maps;
-    Marker = Maps.Marker;
-    Polyline = Maps.Polyline;
-    PROVIDER_DEFAULT = Maps.PROVIDER_DEFAULT;
-  } catch (err) {
-    console.warn('react-native-maps not available, falling back to coordinate list view:', err);
-  }
-}
 
 type LocationState = 'idle' | 'loading' | 'success' | 'denied-permission' | 'unavailable';
 type ServiceFilter = 'all' | 'police' | 'hospital';
@@ -54,46 +37,6 @@ interface DeviceLocationResult {
   speed?: number | null;
   heading?: number | null;
 }
-
-const FacilityMarker = React.memo(
-  ({
-    facility,
-    isSelected,
-    onSelect,
-  }: {
-    facility: NearbyEmergencyService;
-    isSelected: boolean;
-    onSelect: (facility: NearbyEmergencyService) => void;
-  }) => {
-    const isPolice = facility.category === 'police';
-    return (
-      <Marker
-        coordinate={{
-          latitude: facility.latitude,
-          longitude: facility.longitude,
-        }}
-        title={facility.name}
-        description={formatDistanceAway(facility.distance_km)}
-        pinColor={isPolice ? '#1D4ED8' : '#DC2626'}
-        onPress={() => onSelect(facility)}
-      >
-        <View
-          style={[
-            styles.customMarkerCircle,
-            isPolice ? styles.policeMarker : styles.hospitalMarker,
-            isSelected && styles.markerCircleSelected,
-          ]}
-        >
-          <Ionicons
-            name={isPolice ? 'shield' : 'medkit'}
-            size={16}
-            color={Colors.white}
-          />
-        </View>
-      </Marker>
-    );
-  }
-);
 
 const FacilityListItem = React.memo(
   ({
@@ -173,13 +116,6 @@ export default function LocationScreen() {
   const [routeDurationMins, setRouteDurationMins] = useState<number | null>(null);
   const [isLoadingRoute, setIsLoadingRoute] = useState<boolean>(false);
 
-  const mapRef = useRef<any>(null);
-  const initialMapRegionRef = useRef<{
-    latitude: number;
-    longitude: number;
-    latitudeDelta: number;
-    longitudeDelta: number;
-  } | null>(null);
   const lastFetchedServicesCoordsRef = useRef<{ latitude: number; longitude: number } | null>(null);
   const locationDataRef = useRef<DeviceLocationResult | null>(null);
   locationDataRef.current = locationData;
@@ -213,20 +149,6 @@ export default function LocationScreen() {
           setRouteCoordinates(routeData.coordinates);
           setRouteDistanceKm(parseFloat((routeData.distanceMeters / 1000).toFixed(2)));
           setRouteDurationMins(Math.max(1, Math.round(routeData.durationSeconds / 60)));
-
-          // Animate map camera to encompass route
-          if (mapRef.current && routeData.coordinates.length > 1) {
-            mapRef.current.fitToCoordinates(
-              [
-                { latitude: startLat, longitude: startLng },
-                { latitude: facility.latitude, longitude: facility.longitude },
-              ],
-              {
-                edgePadding: { top: 60, right: 60, bottom: 60, left: 60 },
-                animated: true,
-              }
-            );
-          }
         } else {
           // Fallback straight segment if OSRM is unreachable
           setRouteCoordinates([
@@ -340,14 +262,6 @@ export default function LocationScreen() {
           speed: lastKnown.coords.speed ?? null,
           heading: lastKnown.coords.heading ?? null,
         };
-        if (!initialMapRegionRef.current) {
-          initialMapRegionRef.current = {
-            latitude: fastRes.latitude,
-            longitude: fastRes.longitude,
-            latitudeDelta: 0.035,
-            longitudeDelta: 0.035,
-          };
-        }
         setLocationData(fastRes);
         setLocationState('success');
         hasImmediateFix = true;
@@ -378,39 +292,8 @@ export default function LocationScreen() {
         heading: position.coords.heading ?? null,
       };
 
-      if (!initialMapRegionRef.current) {
-        initialMapRegionRef.current = {
-          latitude: refinedRes.latitude,
-          longitude: refinedRes.longitude,
-          latitudeDelta: 0.035,
-          longitudeDelta: 0.035,
-        };
-      }
-
-      const prevCoords = locationDataRef.current;
-      const movedKm = prevCoords
-        ? haversineDistanceKm(
-            prevCoords.latitude,
-            prevCoords.longitude,
-            refinedRes.latitude,
-            refinedRes.longitude
-          )
-        : Infinity;
-
       setLocationData(refinedRes);
       setLocationState('success');
-
-      if (mapRef.current && prevCoords && movedKm > 0.05) {
-        mapRef.current.animateToRegion(
-          {
-            latitude: refinedRes.latitude,
-            longitude: refinedRes.longitude,
-            latitudeDelta: 0.035,
-            longitudeDelta: 0.035,
-          },
-          500
-        );
-      }
 
       // Reverse-geocode in background without blocking map render
       Location.reverseGeocodeAsync({
@@ -479,14 +362,6 @@ export default function LocationScreen() {
             speed: cached.speed ?? null,
             heading: cached.heading ?? null,
           };
-          if (!initialMapRegionRef.current) {
-            initialMapRegionRef.current = {
-              latitude: cachedRes.latitude,
-              longitude: cachedRes.longitude,
-              latitudeDelta: 0.035,
-              longitudeDelta: 0.035,
-            };
-          }
           setLocationData(cachedRes);
           setLocationState('success');
           loadNearbyServices(cachedRes.latitude, cachedRes.longitude);
@@ -617,18 +492,17 @@ export default function LocationScreen() {
     [breadcrumbs]
   );
 
-  const initialRegion = useMemo(() => {
-    if (initialMapRegionRef.current) return initialMapRegionRef.current;
-    if (!locationData) return undefined;
-    return {
-      latitude: locationData.latitude,
-      longitude: locationData.longitude,
-      latitudeDelta: 0.035,
-      longitudeDelta: 0.035,
-    };
-  }, [locationData === null]);
+  const handleSelectFacilityById = useCallback(
+    (facilityId: string) => {
+      const target = filteredServices.find((item) => item.id === facilityId);
+      if (target) {
+        handleSelectFacility(target);
+      }
+    },
+    [filteredServices, handleSelectFacility]
+  );
 
-  const hasNativeMap = Platform.OS !== 'web' && MapView !== null;
+  const hasNativeMap = Platform.OS !== 'web';
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.container, { backgroundColor: themeColors.background }]}>
@@ -737,65 +611,19 @@ export default function LocationScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Map Canvas / Native react-native-maps or Clean Web Fallback */}
+            {/* Map Canvas: Lightweight Leaflet + OpenStreetMap WebView (No Google Maps Key Required) */}
             {hasNativeMap ? (
               <View style={styles.mapWrapper}>
-                <MapView
-                  ref={mapRef}
-                  provider={PROVIDER_DEFAULT}
-                  style={styles.mapCanvas}
-                  initialRegion={
-                    initialRegion || {
-                      latitude: locationData.latitude,
-                      longitude: locationData.longitude,
-                      latitudeDelta: 0.035,
-                      longitudeDelta: 0.035,
-                    }
-                  }
-                  showsUserLocation={true}
-                  showsCompass={true}
-                >
-                  {/* User Current Location Marker */}
-                  <Marker
-                    coordinate={{
-                      latitude: locationData.latitude,
-                      longitude: locationData.longitude,
-                    }}
-                    title="Your Location"
-                    description={locationData.address || 'Active GPS Position'}
-                    pinColor="#2563EB"
-                  />
-
-                  {/* Nearby Police & Hospital Facility Markers */}
-                  {filteredServices.map((facility) => (
-                    <FacilityMarker
-                      key={facility.id}
-                      facility={facility}
-                      isSelected={selectedService?.id === facility.id}
-                      onSelect={handleSelectFacility}
-                    />
-                  ))}
-
-                  {/* Live SOS Breadcrumb Trail (Rendered in Amber/Red when SOS active) */}
-                  {activeAlert && breadcrumbCoords.length > 1 && (
-                    <Polyline
-                      coordinates={breadcrumbCoords}
-                      strokeColor="#F59E0B"
-                      strokeWidth={5}
-                      zIndex={10}
-                    />
-                  )}
-
-                  {/* OSRM Route Geometry Polyline */}
-                  {routeCoordinates.length > 0 && (
-                    <Polyline
-                      coordinates={routeCoordinates}
-                      strokeColor="#DC2626"
-                      strokeWidth={4}
-                      lineDashPattern={isLoadingRoute ? [6, 4] : undefined}
-                    />
-                  )}
-                </MapView>
+                <LeafletMapView
+                  latitude={locationData.latitude}
+                  longitude={locationData.longitude}
+                  address={locationData.address}
+                  services={filteredServices}
+                  selectedServiceId={selectedService?.id || null}
+                  routeCoordinates={routeCoordinates}
+                  breadcrumbCoordinates={activeAlert ? breadcrumbCoords : []}
+                  onSelectFacility={handleSelectFacilityById}
+                />
 
                 {/* Background GPS Refinement Pill */}
                 {isRefiningGps && (

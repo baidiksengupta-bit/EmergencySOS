@@ -21,7 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../src/constants/Colors';
 import { Config } from '../../src/constants/Config';
 import { locationService } from '../../src/services/location';
-import { apiService, NearbyEmergencyService } from '../../src/services/api';
+import { apiService, API_BASE_URL, NearbyEmergencyService } from '../../src/services/api';
 import { LocationCoordinates, EmergencyContact, EmergencyHistoryItem } from '../../src/types';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -856,7 +856,7 @@ export default function HomeScreen() {
             />
             <Text style={[styles.backendStatusTitle, { color: themeColors.textPrimary }]}>FastAPI Backend</Text>
             <Text style={styles.backendUrlText} numberOfLines={1}>
-              192.168.0.127:8000
+              {API_BASE_URL.replace(/^https?:\/\//i, '').replace(/\/api\/v1$/i, '')}
             </Text>
           </View>
 

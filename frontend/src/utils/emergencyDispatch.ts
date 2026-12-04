@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
-import * as Location from 'expo-location';
-import * as SMS from 'expo-sms';
+import type * as LocationTypes from 'expo-location';
+import type * as SmsTypes from 'expo-sms';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
 import { apiService, LiveSessionResponse } from '../services/api';
@@ -58,6 +58,30 @@ function sanitizePhoneNumber(rawNumber: string): string {
   const digitsOnly = trimmed.replace(/\D/g, '');
   if (!digitsOnly) return '';
   return hasLeadingPlus ? `+${digitsOnly}` : digitsOnly;
+}
+
+function getLocationModule(): typeof LocationTypes | null {
+  try {
+    if (Platform.OS !== 'web') {
+      const nativeLoc = requireOptionalNativeModule('ExpoLocation');
+      if (!nativeLoc) return null;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-location') as typeof LocationTypes;
+  } catch (err) {
+    console.warn('[emergencyDispatch] expo-location unavailable:', err);
+    return null;
+  }
+}
+
+function getExpoSmsModule(): typeof SmsTypes | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-sms') as typeof SmsTypes;
+  } catch (err) {
+    console.warn('[emergencyDispatch] expo-sms unavailable:', err);
+    return null;
+  }
 }
 
 /**
@@ -161,6 +185,11 @@ function buildSilentSmsChunks(message: string): string[] {
  * coordinates with a 4-second timeout that falls back to the last known fix.
  */
 export async function fetchEmergencyCoordinates(): Promise<EmergencyCoordinates | null> {
+  const Location = getLocationModule();
+  if (!Location) {
+    return null;
+  }
+
   let permissionGranted = false;
 
   try {
@@ -371,11 +400,14 @@ export async function triggerEmergencySMS(
 
     // 3b. Automatic fallback: expo-sms (used inside Expo Go, iOS, or if SEND_SMS permission is denied)
     try {
-      const smsAvailable = await SMS.isAvailableAsync();
-      if (smsAvailable) {
-        await SMS.sendSMSAsync(sanitizedNumbers, messageBody);
-        smsMethod = 'expo_sms';
-        return;
+      const SMS = getExpoSmsModule();
+      if (SMS) {
+        const smsAvailable = await SMS.isAvailableAsync();
+        if (smsAvailable) {
+          await SMS.sendSMSAsync(sanitizedNumbers, messageBody);
+          smsMethod = 'expo_sms';
+          return;
+        }
       }
     } catch (expoSmsErr) {
       console.warn('[emergencyDispatch] expo-sms failed, falling back to sms: Linking URL:', expoSmsErr);

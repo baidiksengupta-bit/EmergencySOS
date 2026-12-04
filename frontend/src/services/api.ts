@@ -179,7 +179,7 @@ export interface NearbyEmergencyService {
  * - "https://inform-influenced-cpu-allan.trycloudflare.com/api/v1" -> "https://inform-influenced-cpu-allan.trycloudflare.com/api/v1"
  */
 export function normalizeApiBaseUrl(rawUrl?: string): string {
-  const fallback = 'http://192.168.0.127:8000';
+  const fallback = 'https://emergencysos-api.onrender.com';
   let url = (rawUrl && rawUrl.trim()) ? rawUrl.trim() : fallback;
   // Remove any trailing slashes
   url = url.replace(/\/+$/, '');

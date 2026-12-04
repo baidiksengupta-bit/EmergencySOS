@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Location from 'expo-location';
-import * as TaskManager from 'expo-task-manager';
+import type * as LocationTypes from 'expo-location';
+import type * as TaskManagerTypes from 'expo-task-manager';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
 import { apiService } from '../services/api';
 
@@ -9,49 +10,99 @@ export const STORAGE_ACTIVE_LIVE_SESSION_ID = '@emergency_sos_active_live_sessio
 export const STORAGE_ACTIVE_TRACKING_URL = '@emergency_sos_active_tracking_url';
 
 interface LocationTaskPayload {
-  locations?: Location.LocationObject[];
+  locations?: LocationTypes.LocationObject[];
+}
+
+function getTaskManager(): typeof TaskManagerTypes | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    const nativeTaskManager = requireOptionalNativeModule('ExpoTaskManager');
+    if (!nativeTaskManager) return null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-task-manager') as typeof TaskManagerTypes;
+  } catch (err) {
+    console.warn('[backgroundLocationTask] expo-task-manager unavailable:', err);
+    return null;
+  }
+}
+
+function getLocationModule(): typeof LocationTypes | null {
+  try {
+    if (Platform.OS !== 'web') {
+      const nativeLocation = requireOptionalNativeModule('ExpoLocation');
+      if (!nativeLocation) return null;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-location') as typeof LocationTypes;
+  } catch (err) {
+    console.warn('[backgroundLocationTask] expo-location unavailable:', err);
+    return null;
+  }
 }
 
 /**
- * Top-level background task registered at module root level (outside any React component)
- * so Android/iOS can continue streaming live SOS GPS coordinates to POST /sos/live/{session_id}/update
- * even when the app is minimized or killed.
+ * Safely defines the background SOS location task inside useEffect or user-triggered SOS start
+ * rather than executing native module lookups at module top level.
  */
-if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(EMERGENCY_SOS_LOCATION_TASK)) {
-  TaskManager.defineTask<LocationTaskPayload>(
-    EMERGENCY_SOS_LOCATION_TASK,
-    async ({ data, error }) => {
-      if (error) {
-        console.warn('[backgroundLocationTask] Background location error:', error.message);
-        return;
-      }
+export function registerBackgroundLocationTask(): boolean {
+  if (Platform.OS === 'web') {
+    return false;
+  }
 
-      const locations = data?.locations;
-      if (!locations || locations.length === 0) {
-        return;
-      }
+  try {
+    const TaskManager = getTaskManager();
+    if (
+      !TaskManager ||
+      typeof TaskManager.isTaskDefined !== 'function' ||
+      typeof TaskManager.defineTask !== 'function'
+    ) {
+      return false;
+    }
 
-      const latest = locations[locations.length - 1];
-      if (!latest?.coords) {
-        return;
-      }
+    if (TaskManager.isTaskDefined(EMERGENCY_SOS_LOCATION_TASK)) {
+      return true;
+    }
 
-      try {
-        const sessionId = await AsyncStorage.getItem(STORAGE_ACTIVE_LIVE_SESSION_ID);
-        if (!sessionId) {
+    TaskManager.defineTask<LocationTaskPayload>(
+      EMERGENCY_SOS_LOCATION_TASK,
+      async ({ data, error }) => {
+        if (error) {
+          console.warn('[backgroundLocationTask] Background location error:', error.message);
           return;
         }
 
-        await apiService.updateLiveSession(sessionId, {
-          lat: latest.coords.latitude,
-          lon: latest.coords.longitude,
-          accuracy: latest.coords.accuracy ?? undefined,
-        });
-      } catch (err) {
-        console.warn('[backgroundLocationTask] Failed to push background live coordinate update:', err);
+        const locations = data?.locations;
+        if (!locations || locations.length === 0) {
+          return;
+        }
+
+        const latest = locations[locations.length - 1];
+        if (!latest?.coords) {
+          return;
+        }
+
+        try {
+          const sessionId = await AsyncStorage.getItem(STORAGE_ACTIVE_LIVE_SESSION_ID);
+          if (!sessionId) {
+            return;
+          }
+
+          await apiService.updateLiveSession(sessionId, {
+            lat: latest.coords.latitude,
+            lon: latest.coords.longitude,
+            accuracy: latest.coords.accuracy ?? undefined,
+          });
+        } catch (err) {
+          console.warn('[backgroundLocationTask] Failed to push background live coordinate update:', err);
+        }
       }
-    }
-  );
+    );
+
+    return true;
+  } catch (defineErr) {
+    console.warn('[backgroundLocationTask] TaskManager.defineTask failed safely:', defineErr);
+    return false;
+  }
 }
 
 /**
@@ -76,6 +127,14 @@ export async function startBackgroundSosLocationUpdates(
   }
 
   try {
+    const TaskManager = getTaskManager();
+    const Location = getLocationModule();
+    if (!TaskManager || !Location) {
+      return false;
+    }
+
+    registerBackgroundLocationTask();
+
     const taskManagerAvailable = await TaskManager.isAvailableAsync();
     if (!taskManagerAvailable) {
       return false;
@@ -95,8 +154,6 @@ export async function startBackgroundSosLocationUpdates(
         await Location.requestBackgroundPermissionsAsync();
       }
     } catch (bgPermErr) {
-      // Foreground service still supports location updates while app runs in custom builds;
-      // Expo Go may disallow background permission prompt depending on host manifest.
       console.warn('[backgroundLocationTask] Background permission request skipped/denied:', bgPermErr);
     }
 
@@ -146,6 +203,9 @@ export async function stopBackgroundSosLocationUpdates(): Promise<void> {
   }
 
   try {
+    const Location = getLocationModule();
+    if (!Location) return;
+
     const started = await Location.hasStartedLocationUpdatesAsync(
       EMERGENCY_SOS_LOCATION_TASK
     );
