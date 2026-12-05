@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,8 @@ import {
   Modal,
   Alert,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../src/constants/Colors';
@@ -84,6 +86,10 @@ export default function SettingsScreen() {
   const [profileBloodGroup, setProfileBloodGroup] = useState(profile.blood_group || '');
   const [medicalNotes, setMedicalNotes] = useState(profile.medical_notes || '');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const mainScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const modalScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const messageCardYRef = useRef(0);
 
   // Fetch current GPS coordinate for live broadcast preview if not yet cached
   useEffect(() => {
@@ -220,10 +226,16 @@ export default function SettingsScreen() {
         variant="navy"
       />
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
+        <ScrollView
+          ref={mainScrollRef}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 220 }]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
         {/* ================================================================== */}
         {/* 1. Own Profile / Account Section (Top of Profile & Settings)       */}
         {/* ================================================================== */}
@@ -399,7 +411,12 @@ export default function SettingsScreen() {
         {/* ================================================================== */}
         {/* 3. Emergency Broadcast Message Template                            */}
         {/* ================================================================== */}
-        <View style={styles.sectionHeader}>
+        <View
+          style={styles.sectionHeader}
+          onLayout={(e) => {
+            messageCardYRef.current = e.nativeEvent.layout.y;
+          }}
+        >
           <Ionicons name="chatbubble-ellipses-outline" size={18} color={Colors.slate400} />
           <Text style={styles.sectionHeaderText}>EMERGENCY BROADCAST MESSAGE</Text>
         </View>
@@ -425,6 +442,14 @@ export default function SettingsScreen() {
                 if (text.length <= 160) {
                   setCustomMessage(text);
                 }
+              }}
+              onFocus={() => {
+                setTimeout(() => {
+                  mainScrollRef.current?.scrollTo({
+                    y: Math.max(0, messageCardYRef.current - 12),
+                    animated: true,
+                  });
+                }, 120);
               }}
               multiline
               maxLength={160}
@@ -623,6 +648,7 @@ export default function SettingsScreen() {
           EmergencySOS Mobile App v1.0.0 • Active Personal Safety App
         </Text>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* ================================================================== */}
       {/* Edit Profile Modal                                                 */}
@@ -630,87 +656,108 @@ export default function SettingsScreen() {
       <Modal visible={isEditProfileModalOpen} transparent animationType="slide" statusBarTranslucent>
         <View style={styles.modalOverlay}>
           <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.modalSafeContainer}>
-            <ScrollView
-              contentContainerStyle={styles.modalScrollContent}
-              bounces={false}
-              showsVerticalScrollIndicator={false}
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
-              <View style={styles.modalCard}>
-                <View style={styles.modalHeader}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.modalTitle}>Edit Local Profile</Text>
-                    <Text style={styles.modalSubtitle}>Stored strictly on this device</Text>
+              <ScrollView
+                ref={modalScrollRef}
+                contentContainerStyle={[styles.modalScrollContent, { paddingBottom: 220 }]}
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <View style={styles.modalCard}>
+                  <View style={styles.modalHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.modalTitle}>Edit Local Profile</Text>
+                      <Text style={styles.modalSubtitle}>Stored strictly on this device</Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => setIsEditProfileModalOpen(false)}
+                      style={styles.modalCloseBtn}
+                    >
+                      <Ionicons name="close" size={24} color={Colors.white} />
+                    </TouchableOpacity>
                   </View>
-                  <TouchableOpacity
-                    onPress={() => setIsEditProfileModalOpen(false)}
-                    style={styles.modalCloseBtn}
-                  >
-                    <Ionicons name="close" size={24} color={Colors.white} />
-                  </TouchableOpacity>
-                </View>
 
-                {formError && (
-                  <View style={styles.modalError}>
-                    <Ionicons name="alert-circle" size={18} color={Colors.emergency.light} />
-                    <Text style={styles.modalErrorText}>{formError}</Text>
+                  {formError && (
+                    <View style={styles.modalError}>
+                      <Ionicons name="alert-circle" size={18} color={Colors.emergency.light} />
+                      <Text style={styles.modalErrorText}>{formError}</Text>
+                    </View>
+                  )}
+
+                  <Input
+                    label="Full Name *"
+                    labelStyle={{ color: '#FFFFFF', fontWeight: '600' }}
+                    placeholder="e.g. Enter your full name"
+                    icon="person-outline"
+                    value={profileName}
+                    onChangeText={(val) => {
+                      setProfileName(val);
+                      if (formError) setFormError(null);
+                    }}
+                  />
+
+                  <Input
+                    label="Phone Number (Optional)"
+                    labelStyle={{ color: '#FFFFFF', fontWeight: '600' }}
+                    placeholder="e.g. +91 98765 43210"
+                    icon="call-outline"
+                    keyboardType="phone-pad"
+                    value={profilePhone}
+                    onChangeText={setProfilePhone}
+                  />
+
+                  <Input
+                    label="Blood Group (Optional)"
+                    labelStyle={{ color: '#FFFFFF', fontWeight: '600' }}
+                    placeholder="e.g. O+, A+, B-"
+                    icon="water-outline"
+                    value={profileBloodGroup}
+                    onChangeText={setProfileBloodGroup}
+                    onFocus={() => {
+                      setTimeout(() => {
+                        modalScrollRef.current?.scrollToEnd({ animated: true });
+                      }, 120);
+                    }}
+                  />
+
+                  <Input
+                    label="Medical Notes / Health Conditions (Optional)"
+                    labelStyle={{ color: '#FFFFFF', fontWeight: '600' }}
+                    placeholder="e.g. Diabetic (Type 1), penicillin allergy, asthma"
+                    icon="medical-outline"
+                    multiline
+                    numberOfLines={3}
+                    value={medicalNotes}
+                    onChangeText={setMedicalNotes}
+                    onFocus={() => {
+                      setTimeout(() => {
+                        modalScrollRef.current?.scrollToEnd({ animated: true });
+                      }, 120);
+                    }}
+                    style={styles.notesInput}
+                  />
+
+                  <View style={styles.modalActions}>
+                    <Button
+                      title="Save Profile"
+                      variant="danger"
+                      onPress={handleSaveProfile}
+                      style={styles.modalActionBtn}
+                    />
+                    <Button
+                      title="Cancel"
+                      variant="outline"
+                      onPress={() => setIsEditProfileModalOpen(false)}
+                      style={styles.modalActionBtn}
+                    />
                   </View>
-                )}
-
-                <Input
-                  label="Full Name *"
-                  placeholder="e.g. Enter your full name"
-                  icon="person-outline"
-                  value={profileName}
-                  onChangeText={(val) => {
-                    setProfileName(val);
-                    if (formError) setFormError(null);
-                  }}
-                />
-
-                <Input
-                  label="Phone Number (Optional)"
-                  placeholder="e.g. +91 98765 43210"
-                  icon="call-outline"
-                  keyboardType="phone-pad"
-                  value={profilePhone}
-                  onChangeText={setProfilePhone}
-                />
-
-                <Input
-                  label="Blood Group (Optional)"
-                  placeholder="e.g. O+, A+, B-"
-                  icon="water-outline"
-                  value={profileBloodGroup}
-                  onChangeText={setProfileBloodGroup}
-                />
-
-                <Input
-                  label="Medical Notes / Health Conditions (Optional)"
-                  placeholder="e.g. Diabetic (Type 1), penicillin allergy, asthma"
-                  icon="medical-outline"
-                  multiline
-                  numberOfLines={3}
-                  value={medicalNotes}
-                  onChangeText={setMedicalNotes}
-                  style={styles.notesInput}
-                />
-
-                <View style={styles.modalActions}>
-                  <Button
-                    title="Save Profile"
-                    variant="danger"
-                    onPress={handleSaveProfile}
-                    style={styles.modalActionBtn}
-                  />
-                  <Button
-                    title="Cancel"
-                    variant="outline"
-                    onPress={() => setIsEditProfileModalOpen(false)}
-                    style={styles.modalActionBtn}
-                  />
                 </View>
-              </View>
-            </ScrollView>
+              </ScrollView>
+            </KeyboardAvoidingView>
           </SafeAreaView>
         </View>
       </Modal>

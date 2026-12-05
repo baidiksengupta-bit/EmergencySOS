@@ -8,6 +8,7 @@ import {
   TextInputProps,
   StyleProp,
   ViewStyle,
+  TextStyle,
 } from 'react-native';
 import { Colors } from '../../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,6 +19,7 @@ interface InputProps extends TextInputProps {
   icon?: keyof typeof Ionicons.glyphMap;
   isPassword?: boolean;
   containerStyle?: StyleProp<ViewStyle>;
+  labelStyle?: StyleProp<TextStyle>;
 }
 
 export const Input: React.FC<InputProps> = ({
@@ -26,6 +28,12 @@ export const Input: React.FC<InputProps> = ({
   icon,
   isPassword = false,
   containerStyle,
+  labelStyle,
+  onFocus,
+  onBlur,
+  multiline,
+  placeholderTextColor,
+  style,
   ...props
 }) => {
   const [showPassword, setShowPassword] = useState(false);
@@ -33,10 +41,11 @@ export const Input: React.FC<InputProps> = ({
 
   return (
     <View style={[styles.wrapper, containerStyle]}>
-      <Text style={styles.label}>{label}</Text>
+      <Text style={[styles.label, labelStyle]}>{label}</Text>
       <View
         style={[
           styles.inputContainer,
+          multiline && styles.inputContainerMultiline,
           isFocused && styles.inputFocused,
           error ? styles.inputError : null,
         ]}
@@ -46,15 +55,26 @@ export const Input: React.FC<InputProps> = ({
             name={icon}
             size={20}
             color={isFocused ? Colors.navy[700] : Colors.slate400}
-            style={styles.leftIcon}
+            style={[styles.leftIcon, multiline && styles.leftIconMultiline]}
           />
         )}
         <TextInput
-          placeholderTextColor={Colors.slate400}
+          placeholderTextColor={placeholderTextColor ?? '#64748B'}
           secureTextEntry={isPassword && !showPassword}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => setIsFocused(false)}
-          style={styles.textInput}
+          multiline={multiline}
+          onFocus={(e) => {
+            setIsFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setIsFocused(false);
+            onBlur?.(e);
+          }}
+          style={[
+            styles.textInput,
+            multiline && styles.textInputMultiline,
+            style,
+          ]}
           {...props}
         />
         {isPassword && (
@@ -97,6 +117,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 52,
   },
+  inputContainerMultiline: {
+    height: undefined,
+    minHeight: 88,
+    alignItems: 'flex-start',
+    paddingVertical: 12,
+  },
   inputFocused: {
     borderColor: Colors.navy[700],
     backgroundColor: Colors.white,
@@ -107,11 +133,19 @@ const styles = StyleSheet.create({
   leftIcon: {
     marginRight: 10,
   },
+  leftIconMultiline: {
+    marginTop: 2,
+  },
   textInput: {
     flex: 1,
     fontSize: 15,
-    color: Colors.navy[900],
+    color: '#0F172A',
     height: '100%',
+  },
+  textInputMultiline: {
+    height: undefined,
+    minHeight: 64,
+    textAlignVertical: 'top',
   },
   eyeBtn: {
     padding: 6,

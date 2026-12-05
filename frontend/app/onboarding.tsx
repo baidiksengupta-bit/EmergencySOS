@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -41,6 +41,33 @@ export default function OnboardingScreen() {
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const card1YRef = useRef(0);
+  const card2YRef = useRef(0);
+  const notesYRef = useRef(0);
+  const contactNameYRef = useRef(0);
+  const contactPhoneYRef = useRef(0);
+
+  const fieldLabelStyle = {
+    color: themeColors.isDark ? '#FFFFFF' : '#0F172A',
+    fontWeight: '600' as const,
+  };
+
+  const scrollToOffset = (y: number) => {
+    setTimeout(() => {
+      scrollViewRef.current?.scrollTo({
+        y: Math.max(0, y - 24),
+        animated: true,
+      });
+    }, 120);
+  };
+
+  const scrollToBottom = () => {
+    setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, 120);
+  };
 
   // Hydrate if context finishes loading AsyncStorage slightly after mount
   useEffect(() => {
@@ -193,10 +220,11 @@ export default function OnboardingScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          ref={scrollViewRef}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 220 }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
@@ -223,9 +251,15 @@ export default function OnboardingScreen() {
 
           {/* Section 1: Personal Details */}
           <View
+            onLayout={(e) => {
+              card1YRef.current = e.nativeEvent.layout.y;
+            }}
             style={[
               styles.card,
-              { backgroundColor: themeColors.cardBackground, borderColor: themeColors.cardBorder },
+              {
+                backgroundColor: themeColors.isDark ? '#0F2347' : themeColors.cardBackground,
+                borderColor: themeColors.cardBorder,
+              },
             ]}
           >
             <View style={styles.cardHeaderRow}>
@@ -244,6 +278,7 @@ export default function OnboardingScreen() {
 
             <Input
               label="Full Name *"
+              labelStyle={fieldLabelStyle}
               placeholder="e.g. Baidik Sengupta"
               icon="person-outline"
               value={fullName}
@@ -255,6 +290,7 @@ export default function OnboardingScreen() {
 
             <Input
               label="Your Phone Number *"
+              labelStyle={fieldLabelStyle}
               placeholder="e.g. +91 98765 43210"
               icon="call-outline"
               keyboardType="phone-pad"
@@ -265,7 +301,7 @@ export default function OnboardingScreen() {
               }}
             />
 
-            <Text style={[styles.fieldLabel, { color: themeColors.textSecondary }]}>
+            <Text style={[styles.fieldLabel, fieldLabelStyle]}>
               Blood Group (Optional)
             </Text>
             <View style={styles.bloodGroupGrid}>
@@ -299,23 +335,37 @@ export default function OnboardingScreen() {
               })}
             </View>
 
-            <Input
-              label="Medical Notes / Allergies (Optional)"
-              placeholder="e.g. Type 1 Diabetic, Penicillin allergy, Asthma"
-              icon="medical-outline"
-              multiline
-              numberOfLines={3}
-              value={medicalNotes}
-              onChangeText={setMedicalNotes}
-              style={styles.notesInput}
-            />
+            <View
+              onLayout={(e) => {
+                notesYRef.current = e.nativeEvent.layout.y;
+              }}
+            >
+              <Input
+                label="Medical Notes / Allergies (Optional)"
+                labelStyle={fieldLabelStyle}
+                placeholder="e.g. Type 1 Diabetic, Penicillin allergy, Asthma"
+                icon="medical-outline"
+                multiline
+                numberOfLines={3}
+                value={medicalNotes}
+                onChangeText={setMedicalNotes}
+                onFocus={() => scrollToOffset(card1YRef.current + notesYRef.current)}
+                style={styles.notesInput}
+              />
+            </View>
           </View>
 
           {/* Section 2: Primary Emergency Contact */}
           <View
+            onLayout={(e) => {
+              card2YRef.current = e.nativeEvent.layout.y;
+            }}
             style={[
               styles.card,
-              { backgroundColor: themeColors.cardBackground, borderColor: themeColors.cardBorder },
+              {
+                backgroundColor: themeColors.isDark ? '#0F2347' : themeColors.cardBackground,
+                borderColor: themeColors.cardBorder,
+              },
             ]}
           >
             <View style={styles.cardHeaderRow}>
@@ -332,35 +382,53 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            <Input
-              label="Contact Full Name *"
-              placeholder="e.g. Mom / Spouse / Guardian"
-              icon="person-add-outline"
-              value={contactName}
-              onChangeText={(val) => {
-                setContactName(val);
-                if (errorMessage) setErrorMessage(null);
+            <View
+              onLayout={(e) => {
+                contactNameYRef.current = e.nativeEvent.layout.y;
               }}
-            />
+            >
+              <Input
+                label="Contact Full Name *"
+                labelStyle={fieldLabelStyle}
+                placeholder="e.g. Mom / Spouse / Guardian"
+                icon="person-add-outline"
+                value={contactName}
+                onChangeText={(val) => {
+                  setContactName(val);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                onFocus={() => scrollToOffset(card2YRef.current + contactNameYRef.current)}
+              />
+            </View>
 
-            <Input
-              label="Contact Phone Number *"
-              placeholder="e.g. +91 98765 00000"
-              icon="call-outline"
-              keyboardType="phone-pad"
-              value={contactPhone}
-              onChangeText={(val) => {
-                setContactPhone(val);
-                if (errorMessage) setErrorMessage(null);
+            <View
+              onLayout={(e) => {
+                contactPhoneYRef.current = e.nativeEvent.layout.y;
               }}
-            />
+            >
+              <Input
+                label="Contact Phone Number *"
+                labelStyle={fieldLabelStyle}
+                placeholder="e.g. +91 98765 00000"
+                icon="call-outline"
+                keyboardType="phone-pad"
+                value={contactPhone}
+                onChangeText={(val) => {
+                  setContactPhone(val);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                onFocus={() => scrollToOffset(card2YRef.current + contactPhoneYRef.current)}
+              />
+            </View>
 
             <Input
               label="Relationship (Optional)"
+              labelStyle={fieldLabelStyle}
               placeholder="e.g. Mother, Spouse, Friend"
               icon="heart-outline"
               value={contactRelationship}
               onChangeText={setContactRelationship}
+              onFocus={scrollToBottom}
             />
           </View>
 

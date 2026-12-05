@@ -10,6 +10,8 @@ import {
   Alert,
   ScrollView,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
@@ -706,59 +708,66 @@ export default function ContactsScreen() {
       <Modal visible={modalVisible} transparent animationType="slide" statusBarTranslucent>
         <View style={styles.modalOverlay}>
           <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.modalSafeContainer}>
-            <ScrollView
-              contentContainerStyle={styles.modalScrollContent}
-              bounces={false}
-              showsVerticalScrollIndicator={false}
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
-              <View style={styles.modalCard}>
-                {/* Modal Header */}
-                <View style={styles.modalHeader}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.modalTitle}>
-                      {editingContact ? 'Edit Emergency Contact' : 'New Emergency Contact'}
-                    </Text>
-                    <Text style={styles.modalSubtitle}>
-                      Manual entry • Stored locally on this phone
-                    </Text>
+              <ScrollView
+                contentContainerStyle={[styles.modalScrollContent, { paddingBottom: 160 }]}
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <View style={styles.modalCard}>
+                  {/* Modal Header */}
+                  <View style={styles.modalHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.modalTitle}>
+                        {editingContact ? 'Edit Emergency Contact' : 'New Emergency Contact'}
+                      </Text>
+                      <Text style={styles.modalSubtitle}>
+                        Manual entry • Stored locally on this phone
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.closeBtn}>
+                      <Ionicons name="close" size={24} color={Colors.white} />
+                    </TouchableOpacity>
                   </View>
-                  <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.closeBtn}>
-                    <Ionicons name="close" size={24} color={Colors.white} />
-                  </TouchableOpacity>
-                </View>
 
-                {/* Validation Error Banner */}
-                {formError && (
-                  <View style={styles.modalError}>
-                    <Ionicons name="alert-circle" size={18} color={Colors.emergency.light} />
-                    <Text style={styles.modalErrorText}>{formError}</Text>
-                  </View>
-                )}
+                  {/* Validation Error Banner */}
+                  {formError && (
+                    <View style={styles.modalError}>
+                      <Ionicons name="alert-circle" size={18} color={Colors.emergency.light} />
+                      <Text style={styles.modalErrorText}>{formError}</Text>
+                    </View>
+                  )}
 
-                {/* 1. Name */}
-                <Input
-                  label="Contact Full Name *"
-                  placeholder="e.g. Sarah Morgan"
-                  icon="person-outline"
-                  value={name}
-                  onChangeText={(val) => {
-                    setName(val);
-                    if (formError) setFormError(null);
-                  }}
-                />
+                  {/* 1. Name */}
+                  <Input
+                    label="Contact Full Name *"
+                    labelStyle={{ color: '#FFFFFF', fontWeight: '600' }}
+                    placeholder="e.g. Sarah Morgan"
+                    icon="person-outline"
+                    value={name}
+                    onChangeText={(val) => {
+                      setName(val);
+                      if (formError) setFormError(null);
+                    }}
+                  />
 
-                {/* 2. Phone */}
-                <Input
-                  label="Emergency Phone Number *"
-                  placeholder="e.g. +91 98765-43210, 112, or 100"
-                  icon="call-outline"
-                  keyboardType="phone-pad"
-                  value={phone}
-                  onChangeText={(val) => {
-                    setPhone(val);
-                    if (formError) setFormError(null);
-                  }}
-                />
+                  {/* 2. Phone */}
+                  <Input
+                    label="Emergency Phone Number *"
+                    labelStyle={{ color: '#FFFFFF', fontWeight: '600' }}
+                    placeholder="e.g. +91 98765-43210, 112, or 100"
+                    icon="call-outline"
+                    keyboardType="phone-pad"
+                    value={phone}
+                    onChangeText={(val) => {
+                      setPhone(val);
+                      if (formError) setFormError(null);
+                    }}
+                  />
 
                 {/* 3. Relationship Chips */}
                 <Text style={styles.fieldSectionLabel}>RELATIONSHIP *</Text>
@@ -856,9 +865,10 @@ export default function ContactsScreen() {
                     disabled={isSubmitting}
                     style={styles.modalActionBtn}
                   />
+                  </View>
                 </View>
-              </View>
-            </ScrollView>
+              </ScrollView>
+            </KeyboardAvoidingView>
           </SafeAreaView>
         </View>
       </Modal>
