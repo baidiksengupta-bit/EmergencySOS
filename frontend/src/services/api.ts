@@ -30,6 +30,9 @@ export interface AlertCreatePayload {
   location_status?: string;
   google_maps_url?: string;
   live_session_id?: string;
+  status?: AlertStatus;
+  cancellation_reason?: string;
+  contacts_notified?: number;
 }
 
 export interface WhatsAppDeliveryReport {

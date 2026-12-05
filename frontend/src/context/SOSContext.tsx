@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Alert, Linking, Share } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -46,18 +46,27 @@ interface SOSContextType {
   updateContact: (id: number, contact: Partial<EmergencyContact>) => Promise<void>;
   deleteContact: (id: number) => Promise<void>;
   addDemoAlertRecord: (locationInfo?: {
+    id?: string;
     address?: string;
     latitude?: number | null;
     longitude?: number | null;
     accuracy?: number | null;
     alert_id?: number;
     contacts_notified_count?: number;
+    contactsNotified?: number;
+    message?: string;
     notes?: string;
     status?: string;
     google_maps_url?: string;
+    timestamp?: string;
+    resolved_at?: string;
   }) => Promise<EmergencyHistoryItem>;
+  updateHistoryRecord: (
+    targetId: string,
+    updates: Partial<EmergencyHistoryItem>
+  ) => Promise<void>;
   clearHistory: () => Promise<void>;
-  refreshHistory: (statusFilter?: AlertStatus) => Promise<EmergencyHistoryItem[]>;
+  refreshHistory: (statusFilter?: AlertStatus, userId?: number) => Promise<EmergencyHistoryItem[]>;
   updateProfile: (profile: Partial<LocalUserProfile>) => Promise<void>;
   updateSettings: (settings: Partial<LocalAppSettings>) => Promise<void>;
   resetDemoData: () => Promise<void>;
@@ -306,6 +315,9 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       stopPeriodicTelemetry();
+      if (countdownTimerRef.current) {
+        clearTimeout(countdownTimerRef.current);
+      }
     };
   }, []);
 
@@ -754,7 +766,12 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const smsBody = encodeURIComponent(
       `🚨 EMERGENCY SOS: I need immediate help! My live location: ${mapsUrl}`
     );
-    Linking.openURL(`sms:${primaryContact.phone_number}?body=${smsBody}`);
+    try {
+      await Linking.openURL(`sms:${primaryContact.phone_number}?body=${smsBody}`);
+    } catch (err) {
+      console.warn('[SOSContext] Unable to open SMS composer:', err);
+      Alert.alert('SMS Unavailable', 'Could not open the messaging app on this device.');
+    }
   };
 
   // ============================================================================
@@ -905,56 +922,151 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addDemoAlertRecord = async (locationInfo?: {
-    address?: string;
-    latitude?: number | null;
-    longitude?: number | null;
-    accuracy?: number | null;
-    alert_id?: number;
-    contacts_notified_count?: number;
-    notes?: string;
-    status?: string;
-    google_maps_url?: string;
-  }): Promise<EmergencyHistoryItem> => {
-    const newId = locationInfo?.alert_id ? `ALERT-${locationInfo.alert_id}` : `ALERT-${Date.now()}`;
-    const now = new Date().toISOString();
+  const addDemoAlertRecord = useCallback(
+    async (locationInfo?: {
+      id?: string;
+      address?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      accuracy?: number | null;
+      alert_id?: number;
+      contacts_notified_count?: number;
+      contactsNotified?: number;
+      message?: string;
+      notes?: string;
+      status?: string;
+      google_maps_url?: string;
+      timestamp?: string;
+      resolved_at?: string;
+    }): Promise<EmergencyHistoryItem> => {
+      const newId =
+        locationInfo?.id ||
+        (locationInfo?.alert_id ? `ALERT-${locationInfo.alert_id}` : `LOCAL-${Date.now()}`);
+      const now = locationInfo?.timestamp || new Date().toISOString();
 
-    let locAddress = 'Location unavailable';
-    if (locationInfo?.address) {
-      locAddress = locationInfo.address;
-    } else if (locationInfo?.latitude != null && locationInfo?.longitude != null) {
-      const latDir = locationInfo.latitude >= 0 ? 'N' : 'S';
-      const lonDir = locationInfo.longitude >= 0 ? 'E' : 'W';
-      locAddress = `${Math.abs(locationInfo.latitude).toFixed(5)}° ${latDir}, ${Math.abs(locationInfo.longitude).toFixed(5)}° ${lonDir}`;
-    } else if (currentLocation && currentLocation.status !== 'LOCATION_DENIED' && currentLocation.status !== 'UNAVAILABLE') {
-      if (currentLocation.address) {
-        locAddress = currentLocation.address;
-      } else {
-        const latDir = currentLocation.latitude >= 0 ? 'N' : 'S';
-        const lonDir = currentLocation.longitude >= 0 ? 'E' : 'W';
-        locAddress = `${Math.abs(currentLocation.latitude).toFixed(5)}° ${latDir}, ${Math.abs(currentLocation.longitude).toFixed(5)}° ${lonDir}`;
+      let locAddress = 'Location unavailable';
+      if (locationInfo?.address) {
+        locAddress = locationInfo.address;
+      } else if (locationInfo?.latitude != null && locationInfo?.longitude != null) {
+        const latDir = locationInfo.latitude >= 0 ? 'N' : 'S';
+        const lonDir = locationInfo.longitude >= 0 ? 'E' : 'W';
+        locAddress = `${Math.abs(locationInfo.latitude).toFixed(5)}° ${latDir}, ${Math.abs(locationInfo.longitude).toFixed(5)}° ${lonDir}`;
+      } else if (currentLocation && currentLocation.status !== 'LOCATION_DENIED' && currentLocation.status !== 'UNAVAILABLE') {
+        if (currentLocation.address) {
+          locAddress = currentLocation.address;
+        } else {
+          const latDir = currentLocation.latitude >= 0 ? 'N' : 'S';
+          const lonDir = currentLocation.longitude >= 0 ? 'E' : 'W';
+          locAddress = `${Math.abs(currentLocation.latitude).toFixed(5)}° ${latDir}, ${Math.abs(currentLocation.longitude).toFixed(5)}° ${lonDir}`;
+        }
       }
-    }
 
-    const newRecord: EmergencyHistoryItem = {
-      id: newId,
-      alert_id: locationInfo?.alert_id,
-      timestamp: now,
-      status: locationInfo?.status || (locationInfo?.alert_id ? 'TRIGGERED' : 'Demo Alert'),
-      location_address: locAddress,
-      latitude: locationInfo?.latitude ?? currentLocation?.latitude ?? null,
-      longitude: locationInfo?.longitude ?? currentLocation?.longitude ?? null,
-      accuracy: locationInfo?.accuracy ?? currentLocation?.accuracy ?? null,
-      google_maps_url: locationInfo?.google_maps_url,
-      contacts_notified_count: locationInfo?.contacts_notified_count,
-      notes: locationInfo?.notes || 'Triggered from EmergencySOS UI Demonstration Mode.',
-    };
+      const notifiedCount =
+        locationInfo?.contactsNotified ?? locationInfo?.contacts_notified_count ?? 0;
 
-    const updated = [newRecord, ...history];
-    setHistory(updated);
-    await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify(updated));
-    return newRecord;
-  };
+      const newRecord: EmergencyHistoryItem = {
+        id: newId,
+        alert_id: locationInfo?.alert_id,
+        timestamp: now,
+        resolved_at: locationInfo?.resolved_at,
+        status: locationInfo?.status || 'TRIGGERED',
+        location_address: locAddress,
+        latitude: locationInfo?.latitude ?? currentLocation?.latitude ?? null,
+        longitude: locationInfo?.longitude ?? currentLocation?.longitude ?? null,
+        accuracy: locationInfo?.accuracy ?? currentLocation?.accuracy ?? null,
+        google_maps_url: locationInfo?.google_maps_url,
+        contacts_notified_count: notifiedCount,
+        contactsNotified: notifiedCount,
+        message: locationInfo?.message,
+        notes: locationInfo?.notes || locationInfo?.message || 'Emergency broadcast recorded.',
+      };
+
+      let existingStored: EmergencyHistoryItem[] = [];
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_HISTORY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            existingStored = parsed;
+          }
+        }
+      } catch {
+        existingStored = [];
+      }
+
+      const deduped = [
+        newRecord,
+        ...existingStored.filter(
+          (item) =>
+            item.id !== newRecord.id &&
+            !(newRecord.alert_id && item.alert_id === newRecord.alert_id)
+        ),
+      ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+      setHistory(deduped);
+      try {
+        await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify(deduped));
+      } catch (storageErr) {
+        console.warn('[SOSContext] Failed to persist alert history item:', storageErr);
+      }
+      return newRecord;
+    },
+    [currentLocation]
+  );
+
+  const updateHistoryRecord = useCallback(
+    async (targetId: string, updates: Partial<EmergencyHistoryItem>): Promise<void> => {
+      let existingStored: EmergencyHistoryItem[] = [];
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_HISTORY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            existingStored = parsed;
+          }
+        }
+      } catch {
+        existingStored = [];
+      }
+
+      setHistory((prev) => {
+        const mergedByMap = new Map<string, EmergencyHistoryItem>();
+        const sourceList = existingStored.length >= prev.length ? existingStored : prev;
+        const mapped = sourceList.map((item) => {
+          const isMatch =
+            item.id === targetId ||
+            (updates.alert_id != null && item.alert_id === updates.alert_id);
+          if (!isMatch) return item;
+          return {
+            ...item,
+            ...updates,
+            contacts_notified_count:
+              updates.contactsNotified ??
+              updates.contacts_notified_count ??
+              item.contacts_notified_count,
+            contactsNotified:
+              updates.contactsNotified ??
+              updates.contacts_notified_count ??
+              item.contactsNotified,
+          };
+        });
+
+        for (const item of mapped) {
+          const dedupKey = item.alert_id ? `ALERT-${item.alert_id}` : item.id;
+          mergedByMap.set(dedupKey, item);
+        }
+
+        const deduped = Array.from(mergedByMap.values()).sort(
+          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+        );
+        AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify(deduped)).catch((err) =>
+          console.warn('[SOSContext] Failed updating history record:', err)
+        );
+        return deduped;
+      });
+    },
+    []
+  );
 
   const mapAlertToHistoryItem = (alert: SOSAlert): EmergencyHistoryItem => {
     let durationMinutes: number | undefined;
@@ -979,16 +1091,18 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timestamp: alert.triggered_at || new Date().toISOString(),
       resolved_at: alert.resolved_at,
       status: alert.status,
-      location_address: locAddress || 'San Francisco, CA (Default Demo Fix)',
+      location_address: locAddress || 'Location unavailable',
       latitude: alert.latitude,
       longitude: alert.longitude,
       accuracy: alert.accuracy,
       google_maps_url:
         alert.google_maps_url ||
-        (alert.latitude && alert.longitude
+        (alert.latitude != null && alert.longitude != null
           ? `https://www.google.com/maps/search/?api=1&query=${alert.latitude},${alert.longitude}`
           : undefined),
       contacts_notified_count: alert.contacts_alerted_count,
+      contactsNotified: alert.contacts_alerted_count,
+      message: alert.message,
       notes: alert.cancellation_reason
         ? `Cancellation reason: ${alert.cancellation_reason}`
         : alert.message || `Backend Incident Alert #${alert.id}`,
@@ -1011,7 +1125,17 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const alertKey = l.alert_id ? `ALERT-${l.alert_id}` : null;
       const histKey = l.id.startsWith('HIST-') ? `ALERT-${l.id.replace('HIST-', '')}` : null;
 
-      if (alertKey && mergedMap.has(alertKey)) continue;
+      if (alertKey && mergedMap.has(alertKey)) {
+        const existing = mergedMap.get(alertKey)!;
+        mergedMap.set(alertKey, {
+          ...existing,
+          contacts_notified_count:
+            existing.contacts_notified_count || l.contacts_notified_count || l.contactsNotified || 0,
+          contactsNotified:
+            existing.contactsNotified || existing.contacts_notified_count || l.contactsNotified || 0,
+        });
+        continue;
+      }
       if (histKey && mergedMap.has(histKey)) continue;
       if (mergedMap.has(l.id)) continue;
 
@@ -1023,26 +1147,59 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const refreshHistory = async (statusFilter?: AlertStatus): Promise<EmergencyHistoryItem[]> => {
-    try {
-      const backendAlerts = await apiService.getHistory({ status_filter: statusFilter });
-      if (Array.isArray(backendAlerts)) {
-        const mappedBackendItems = backendAlerts.map(mapAlertToHistoryItem);
-        const merged = mergeHistoryItems(mappedBackendItems, history);
-        setHistory(merged);
-        await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify(merged));
-        return merged;
+  const refreshHistory = useCallback(
+    async (statusFilter?: AlertStatus, userId?: number): Promise<EmergencyHistoryItem[]> => {
+      let localSnapshot: EmergencyHistoryItem[] = [];
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_HISTORY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            localSnapshot = parsed;
+          }
+        }
+      } catch {
+        localSnapshot = [];
       }
-    } catch (err) {
-      console.warn('Backend history fetch unreachable, using local session history:', err);
-    }
-    return history;
-  };
 
-  const clearHistory = async () => {
+      try {
+        const backendAlerts = await apiService.getHistory({
+          user_id: userId ?? 1,
+          status_filter: statusFilter,
+        });
+        if (Array.isArray(backendAlerts)) {
+          const mappedBackendItems = backendAlerts.map(mapAlertToHistoryItem);
+          const merged = mergeHistoryItems(mappedBackendItems, localSnapshot);
+          setHistory(merged);
+          try {
+            await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        }
+      } catch (err) {
+        console.warn('Backend history fetch unreachable, using local session history:', err);
+      }
+
+      if (localSnapshot.length > 0) {
+        const sortedLocal = [...localSnapshot].sort(
+          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+        );
+        setHistory(sortedLocal);
+        return sortedLocal;
+      }
+      return localSnapshot;
+    },
+    []
+  );
+
+  const clearHistory = useCallback(async () => {
     setHistory([]);
-    await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify([]));
-  };
+    try {
+      await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify([]));
+    } catch (err) {
+      console.warn('[SOSContext] Failed clearing history:', err);
+    }
+  }, []);
 
   const updateProfile = async (profileIn: Partial<LocalUserProfile>) => {
     const updated = {
@@ -1109,6 +1266,7 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateContact,
         deleteContact,
         addDemoAlertRecord,
+        updateHistoryRecord,
         clearHistory,
         refreshHistory,
         updateProfile,

@@ -78,10 +78,13 @@ async def create_sos_alert(
         f"https://www.google.com/maps/search/?api=1&query={alert_in.latitude},{alert_in.longitude}"
     )
 
+    is_pre_cancelled = alert_in.status == AlertStatus.CANCELLED
+    now_utc = datetime.now(timezone.utc)
+
     # Create new SOS alert record
     alert = SOSAlert(
         user_id=target_user_id,
-        status=AlertStatus.TRIGGERED,
+        status=AlertStatus.CANCELLED if is_pre_cancelled else AlertStatus.TRIGGERED,
         latitude=alert_in.latitude,
         longitude=alert_in.longitude,
         accuracy=alert_in.accuracy,
@@ -89,13 +92,22 @@ async def create_sos_alert(
         location_status=alert_in.location_status or "ACCURATE",
         google_maps_url=google_maps_url,
         message=alert_in.message or "Emergency SOS broadcast activated!",
-        notification_status="PENDING",
-        contacts_alerted_count=0,
-        triggered_at=datetime.now(timezone.utc),
+        cancellation_reason=(
+            alert_in.cancellation_reason or "Countdown cancelled by user"
+            if is_pre_cancelled
+            else None
+        ),
+        notification_status="CANCELLED" if is_pre_cancelled else "PENDING",
+        contacts_alerted_count=alert_in.contacts_notified or 0,
+        triggered_at=now_utc,
+        resolved_at=now_utc if is_pre_cancelled else None,
     )
     db.add(alert)
     db.commit()
     db.refresh(alert)
+
+    if is_pre_cancelled:
+        return AlertResponse.model_validate(alert)
 
     # Fetch user contacts for push notification broadcast
     contacts = db.query(EmergencyContact).filter(EmergencyContact.user_id == target_user_id).all()
@@ -114,7 +126,10 @@ async def create_sos_alert(
 
     # Update alert record with true delivery status
     alert.notification_status = delivery_data["delivery_status"]
-    alert.contacts_alerted_count = delivery_data["confirmed_count"]
+    alert.contacts_alerted_count = max(
+        int(delivery_data["confirmed_count"] or 0),
+        int(alert_in.contacts_notified or 0),
+    )
     db.commit()
     db.refresh(alert)
 

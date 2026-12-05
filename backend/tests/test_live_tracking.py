@@ -338,3 +338,33 @@ def test_sos_trigger_with_existing_live_session_skips_duplicate_whatsapp(client,
     assert sos_res.json()["tracking_url"] == tracking_url
     assert call_count == 1
 
+
+def test_pre_cancelled_countdown_saved_and_listed_in_history(client, auth_user):
+    """Logging a cancelled SOS countdown via POST /api/v1/sos/trigger persists in history without live dispatch."""
+    res = client.post(
+        "/api/v1/sos/trigger",
+        json={
+            "user_id": auth_user["user_id"],
+            "latitude": 28.6139,
+            "longitude": 77.2090,
+            "status": "CANCELLED",
+            "cancellation_reason": "SOS countdown cancelled before dispatch",
+            "contacts_notified": 0,
+        },
+        headers=auth_user["headers"],
+    )
+    assert res.status_code == 201
+    created = res.json()
+    assert created["status"] == "CANCELLED"
+    assert created["cancellation_reason"] == "SOS countdown cancelled before dispatch"
+    assert created["resolved_at"] is not None
+
+    history_res = client.get(
+        f"/api/v1/sos/history?status_filter=CANCELLED",
+        headers=auth_user["headers"],
+    )
+    assert history_res.status_code == 200
+    items = history_res.json()
+    assert any(item["id"] == created["id"] and item["status"] == "CANCELLED" for item in items)
+
+

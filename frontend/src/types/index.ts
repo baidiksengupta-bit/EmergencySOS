@@ -105,6 +105,8 @@ export interface EmergencyHistoryItem {
   accuracy?: number | null;
   google_maps_url?: string;
   contacts_notified_count?: number;
+  contactsNotified?: number;
+  message?: string;
   notes?: string;
   duration_minutes?: number;
 }

@@ -455,3 +455,31 @@ export async function callEmergency112(): Promise<void> {
     );
   }
 }
+
+/**
+ * Prompts a quick confirmation alert and dials Police Emergency (100) so it is never triggered accidentally.
+ */
+export function callPolice100(): void {
+  Alert.alert(
+    'Call Police (100)?',
+    'This will open your phone dialer to call Police Emergency Services (100).',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Call 100',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await Linking.openURL('tel:100');
+          } catch (err) {
+            console.warn('[emergencyDispatch] Failed to open phone dialer for 100:', err);
+            Alert.alert(
+              'Dialer Unavailable',
+              'Could not open the phone dialer on this device. Please dial 100 manually.'
+            );
+          }
+        },
+      },
+    ]
+  );
+}

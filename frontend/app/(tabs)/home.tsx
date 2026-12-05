@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -32,7 +32,7 @@ import { EmergencyPlanSection } from '../../src/components/plan/EmergencyPlanSec
 import { NearestPoliceCard } from '../../src/components/location/NearestPoliceCard';
 import { useSOS, STORAGE_DELETED_CONTACTS } from '../../src/context/SOSContext';
 import { useAuth } from '../../src/context/AuthContext';
-import { triggerEmergencySMS, callEmergency112, EmergencyCoordinates } from '../../src/utils/emergencyDispatch';
+import { triggerEmergencySMS, callEmergency112, callPolice100, EmergencyCoordinates } from '../../src/utils/emergencyDispatch';
 import { getResolvedUserName } from '../../src/utils/userDisplay';
 import {
   startBackgroundSosLocationUpdates,
@@ -46,7 +46,7 @@ const sirenSoundAsset = require('../../assets/sounds/sos-siren.mp3');
 const { width } = Dimensions.get('window');
 
 export default function HomeScreen() {
-  const { settings, profile, contacts, history, addDemoAlertRecord, refreshPermissionStatus, themeColors } = useSOS();
+  const { settings, profile, contacts, history, addDemoAlertRecord, updateHistoryRecord, refreshPermissionStatus, themeColors } = useSOS();
   const { user, isAuthenticated } = useAuth();
 
   // Preloaded Audio Player using Expo's expo-audio
@@ -92,6 +92,7 @@ export default function HomeScreen() {
   const activeLiveSessionIdRef = useRef<string | null>(null);
   const lastLivePushAtRef = useRef<number>(0);
   const latestLiveCoordsRef = useRef<EmergencyCoordinates | null>(null);
+  const activeLocalHistoryIdRef = useRef<string | null>(null);
 
   // Animated Rings for Tactile Pulsing during Simulation / Active SOS
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -498,15 +499,74 @@ export default function HomeScreen() {
     }
   };
 
-  // Cancel Button action (Aborts the countdown and vibration immediately)
-  const handleCancelCountdown = () => {
+  // Cancel Button action (Aborts countdown immediately & records Cancelled incident locally + on FastAPI)
+  const handleCancelCountdown = useCallback(async () => {
     stopSiren();
     Vibration.cancel();
     if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
     setIsCountingDown(false);
     setCountdownValue(settings?.countdown_seconds || 5);
     Alert.alert('Alert Aborted', 'Emergency countdown cancelled. You are safe in Standby Mode.');
-  };
+
+    const locLat = currentLocation?.latitude ?? 37.78825;
+    const locLon = currentLocation?.longitude ?? -122.4324;
+    const locAcc = currentLocation?.accuracy ?? null;
+    const locAddress =
+      currentLocation?.address ||
+      (currentLocation
+        ? `${locLat.toFixed(5)}, ${locLon.toFixed(5)}`
+        : 'Location unavailable');
+    const targetUserId = user?.id ?? 1;
+    const cancelReason = 'SOS countdown cancelled before dispatch';
+
+    let localRecordId: string | null = null;
+    try {
+      const localCancelled = await addDemoAlertRecord({
+        status: 'CANCELLED',
+        latitude: currentLocation ? locLat : null,
+        longitude: currentLocation ? locLon : null,
+        accuracy: locAcc,
+        address: locAddress,
+        contacts_notified_count: 0,
+        contactsNotified: 0,
+        message: cancelReason,
+        notes: cancelReason,
+        resolved_at: new Date().toISOString(),
+        google_maps_url: currentLocation
+          ? `https://www.google.com/maps/search/?api=1&query=${locLat},${locLon}`
+          : undefined,
+      });
+      localRecordId = localCancelled.id;
+    } catch (storageErr) {
+      console.warn('[HomeScreen] Could not save cancelled countdown locally:', storageErr);
+    }
+
+    try {
+      const backendCancelled = await apiService.triggerSOS({
+        user_id: targetUserId,
+        latitude: locLat,
+        longitude: locLon,
+        accuracy: locAcc ?? undefined,
+        address: locAddress,
+        message: cancelReason,
+        location_status: currentLocation ? 'ACCURATE' : 'UNAVAILABLE',
+        status: 'CANCELLED',
+        cancellation_reason: cancelReason,
+        contacts_notified: 0,
+        google_maps_url: `https://www.google.com/maps/search/?api=1&query=${locLat},${locLon}`,
+      });
+      if (localRecordId && backendCancelled?.id) {
+        await updateHistoryRecord(localRecordId, {
+          id: `ALERT-${backendCancelled.id}`,
+          alert_id: backendCancelled.id,
+          status: 'CANCELLED',
+          resolved_at: backendCancelled.resolved_at || new Date().toISOString(),
+        });
+      }
+    } catch (syncErr) {
+      console.warn('[HomeScreen] Cancelled countdown saved locally (backend offline):', syncErr);
+    }
+  }, [settings?.countdown_seconds, currentLocation, user?.id, addDemoAlertRecord, updateHistoryRecord]);
 
   // Skip countdown and immediately trigger demo
   const handleInstantTrigger = () => {
@@ -558,6 +618,33 @@ export default function HomeScreen() {
     setLiveSessionId(null);
     setLiveTrackingUrl(null);
     setLiveUpdatesCount(0);
+
+    const targetUserId = user?.id ?? 1;
+    const sosMessage =
+      settings?.custom_emergency_message ||
+      'EMERGENCY SOS: I need immediate assistance! My current location is attached.';
+
+    // Save local incident immediately to AsyncStorage BEFORE/alongside SMS & backend calls
+    const localIncidentId = `LOCAL-${Date.now()}`;
+    activeLocalHistoryIdRef.current = localIncidentId;
+    const initialHistoryRecord = await addDemoAlertRecord({
+      id: localIncidentId,
+      status: 'TRIGGERED',
+      latitude: fallbackCoords?.latitude ?? null,
+      longitude: fallbackCoords?.longitude ?? null,
+      accuracy: fallbackCoords?.accuracy ?? null,
+      address: currentLocation?.address || (fallbackCoords ? `${fallbackCoords.latitude.toFixed(5)}, ${fallbackCoords.longitude.toFixed(5)}` : 'Acquiring GPS fix...'),
+      contacts_notified_count: activeContacts.length,
+      contactsNotified: activeContacts.length,
+      message: sosMessage,
+      notes: 'Emergency SOS triggered • Dispatching SMS & live location...',
+      google_maps_url: fallbackCoords
+        ? `https://www.google.com/maps/search/?api=1&query=${fallbackCoords.latitude},${fallbackCoords.longitude}`
+        : undefined,
+    }).catch((err) => {
+      console.warn('[HomeScreen] Initial local history save failed:', err);
+      return null;
+    });
 
     try {
       const dispatchResult = await triggerEmergencySMS(
@@ -613,16 +700,15 @@ export default function HomeScreen() {
           }
 
           const payload = {
-            ...(user?.id ? { user_id: user.id } : {}),
+            user_id: targetUserId,
             ...(liveSession?.session_id ? { live_session_id: liveSession.session_id } : {}),
             latitude: locLat,
             longitude: locLon,
             accuracy: locAccuracy || undefined,
             address: locAddress,
-            message:
-              settings?.custom_emergency_message ||
-              'EMERGENCY SOS: I need immediate assistance! My current location is attached.',
+            message: sosMessage,
             location_status: hasLiveGpsFix ? 'ACCURATE' : 'DEGRADED',
+            contacts_notified: activeContacts.length,
             google_maps_url: `https://www.google.com/maps/search/?api=1&query=${locLat},${locLon}`,
           };
 
@@ -641,34 +727,84 @@ export default function HomeScreen() {
                 ? ' WhatsApp provider not yet configured.'
                 : '';
 
-            // Create persistent local history record linked with the real backend alert ID
-            const record = await addDemoAlertRecord({
-              address: locAddress,
+            const syncedNotes = `SOS #${backendAlert.id} active.${liveSession?.tracking_url ? ` Live map: ${liveSession.tracking_url}.` : ''}${waNote}`;
+            const syncedMapsUrl = liveSession?.tracking_url || payload.google_maps_url;
+            const syncedId = `ALERT-${backendAlert.id}`;
+
+            // Reconcile immediate local record with backend alert ID
+            if (activeLocalHistoryIdRef.current) {
+              await updateHistoryRecord(activeLocalHistoryIdRef.current, {
+                id: syncedId,
+                alert_id: backendAlert.id,
+                status: backendAlert.status || 'TRIGGERED',
+                location_address: locAddress,
+                latitude: locLat,
+                longitude: locLon,
+                accuracy: locAccuracy,
+                contacts_notified_count: Math.max(
+                  backendAlert.contacts_alerted_count || 0,
+                  activeContacts.length
+                ),
+                google_maps_url: syncedMapsUrl,
+                notes: syncedNotes,
+              });
+              activeLocalHistoryIdRef.current = syncedId;
+            }
+
+            const syncedRecord = {
+              ...(initialHistoryRecord || {
+                id: syncedId,
+                timestamp: backendAlert.triggered_at || new Date().toISOString(),
+              }),
+              id: syncedId,
+              alert_id: backendAlert.id,
+              status: backendAlert.status || 'TRIGGERED',
+              location_address: locAddress,
               latitude: locLat,
               longitude: locLon,
               accuracy: locAccuracy,
-              alert_id: backendAlert.id,
-              contacts_notified_count: backendAlert.contacts_alerted_count || activeContacts.length,
-              notes: `SOS #${backendAlert.id} active.${liveSession?.tracking_url ? ` Live map: ${liveSession.tracking_url}.` : ''}${waNote}`,
-              status: backendAlert.status || 'TRIGGERED',
-              google_maps_url: liveSession?.tracking_url || payload.google_maps_url,
-            });
+              contacts_notified_count: Math.max(
+                backendAlert.contacts_alerted_count || 0,
+                activeContacts.length
+              ),
+              google_maps_url: syncedMapsUrl,
+              notes: syncedNotes,
+            };
 
-            setCreatedAlertRecord(record);
+            setCreatedAlertRecord(syncedRecord);
             setIsConfirmationModalVisible(true);
           } catch (backendErr: any) {
-            console.warn('Backend SOS trigger failed, saving local record:', backendErr);
+            console.warn('Backend SOS trigger failed, preserving local record:', backendErr);
 
-            // On failure, ALWAYS preserve the local record so no incident is lost!
-            const fallbackRecord = await addDemoAlertRecord({
-              address: locAddress,
+            const offlineNotes =
+              'Saved on device (Backend offline: ' + (backendErr?.message || 'Network error') + ')';
+            const offlineMapsUrl = liveSession?.tracking_url || payload.google_maps_url;
+
+            if (activeLocalHistoryIdRef.current) {
+              await updateHistoryRecord(activeLocalHistoryIdRef.current, {
+                status: 'TRIGGERED',
+                location_address: locAddress,
+                latitude: hasLiveGpsFix ? locLat : null,
+                longitude: hasLiveGpsFix ? locLon : null,
+                accuracy: hasLiveGpsFix ? locAccuracy : null,
+                google_maps_url: offlineMapsUrl,
+                notes: offlineNotes,
+              });
+            }
+
+            const fallbackRecord = {
+              ...(initialHistoryRecord || {
+                id: localIncidentId,
+                timestamp: new Date().toISOString(),
+              }),
+              status: 'TRIGGERED',
+              location_address: locAddress,
               latitude: hasLiveGpsFix ? locLat : null,
               longitude: hasLiveGpsFix ? locLon : null,
               accuracy: hasLiveGpsFix ? locAccuracy : null,
-              notes: 'Recorded locally. Backend unreachable: ' + (backendErr?.message || 'Network error'),
-              status: 'Local Alert (Offline)',
-              google_maps_url: liveSession?.tracking_url || payload.google_maps_url,
-            });
+              google_maps_url: offlineMapsUrl,
+              notes: offlineNotes,
+            };
 
             setCreatedAlertRecord(fallbackRecord);
 
@@ -690,8 +826,16 @@ export default function HomeScreen() {
                       setIsSubmittingAlert(true);
                       const retryAlert = await apiService.triggerSOS(payload);
                       setActiveBackendAlertId(retryAlert.id);
-                      fallbackRecord.alert_id = retryAlert.id;
-                      setCreatedAlertRecord({ ...fallbackRecord, alert_id: retryAlert.id });
+                      const retryId = `ALERT-${retryAlert.id}`;
+                      if (activeLocalHistoryIdRef.current) {
+                        await updateHistoryRecord(activeLocalHistoryIdRef.current, {
+                          id: retryId,
+                          alert_id: retryAlert.id,
+                          status: retryAlert.status || 'TRIGGERED',
+                        });
+                        activeLocalHistoryIdRef.current = retryId;
+                      }
+                      setCreatedAlertRecord({ ...fallbackRecord, id: retryId, alert_id: retryAlert.id });
                       setIsConfirmationModalVisible(true);
                       Alert.alert('Broadcast Success', `Emergency Alert #${retryAlert.id} dispatched to backend!`);
                     } catch (retryErr: any) {
@@ -712,7 +856,7 @@ export default function HomeScreen() {
           }
         },
         {
-          userId: user?.id,
+          userId: targetUserId,
           userName: resolvedUserName,
           fallbackCoords,
         }
@@ -765,6 +909,9 @@ export default function HomeScreen() {
           onPress: async () => {
             const sessionToStop = activeLiveSessionIdRef.current || liveSessionId;
             const alertToCancel = activeBackendAlertId;
+            const localHistoryTarget =
+              activeLocalHistoryIdRef.current ||
+              (alertToCancel ? `ALERT-${alertToCancel}` : null);
 
             clearAllTimers();
             stopSiren();
@@ -776,6 +923,17 @@ export default function HomeScreen() {
             setLiveUpdatesCount(0);
             setDispatchSummary(null);
             setActiveBackendAlertId(null);
+            activeLocalHistoryIdRef.current = null;
+
+            if (localHistoryTarget) {
+              try {
+                await updateHistoryRecord(localHistoryTarget, {
+                  status: 'CANCELLED',
+                  resolved_at: new Date().toISOString(),
+                  notes: 'User ended live SOS session',
+                });
+              } catch {}
+            }
 
             if (sessionToStop) {
               try {
@@ -1172,6 +1330,35 @@ export default function HomeScreen() {
         </TouchableOpacity>
 
         {/* ==================================================================== */}
+        {/* DIRECT POLICE EMERGENCY ACTION: Call Police (100)                    */}
+        {/* ==================================================================== */}
+        <TouchableOpacity
+          activeOpacity={0.82}
+          onPress={callPolice100}
+          style={[
+            styles.call100Button,
+            {
+              backgroundColor: themeColors.isDark ? '#101D3D' : '#FEF2F2',
+              borderColor: themeColors.emergencyPrimary,
+            },
+          ]}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Call Police (100)"
+          accessibilityHint="Prompts confirmation before opening the phone dialer for Police emergency 100"
+        >
+          <View style={styles.call100IconBadge}>
+            <Ionicons name="shield-checkmark" size={18} color={Colors.white} />
+          </View>
+          <Text
+            style={[styles.call100ButtonText, { color: themeColors.textPrimary }]}
+            numberOfLines={1}
+          >
+            Call Police (100)
+          </Text>
+        </TouchableOpacity>
+
+        {/* ==================================================================== */}
         {/* NEAREST POLICE STATION CARD (Overpass 5km + Haversine + Google Maps) */}
         {/* ==================================================================== */}
         {(nearestPolice || isLoadingNearestPolice) && (
@@ -1321,7 +1508,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: Platform.OS === 'android' ? 14 : 10,
-    paddingBottom: 120,
+    paddingBottom: 130,
   },
 
   // 1. Branding Header
@@ -1546,22 +1733,27 @@ const styles = StyleSheet.create({
 
   // 3. Active Emergency Simulation Banner
   activeSimulationBanner: {
-    backgroundColor: 'rgba(220, 38, 38, 0.15)',
+    width: '100%',
+    backgroundColor: 'rgba(220, 38, 38, 0.16)',
     borderWidth: 1.5,
     borderColor: Colors.emergency.primary,
     borderRadius: 16,
-    padding: 14,
-    marginBottom: 16,
+    padding: 16,
+    marginVertical: 12,
+    gap: 10,
   },
   activeBannerTop: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    gap: 8,
   },
   activeBannerTitleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    minWidth: 0,
   },
   redPulseDot: {
     width: 8,
@@ -1569,72 +1761,86 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: Colors.emergency.primary,
     marginRight: 6,
+    flexShrink: 0,
   },
   activeBannerTitle: {
     color: Colors.emergency.light,
     fontSize: 12,
     fontWeight: '900',
     letterSpacing: 0.5,
+    lineHeight: 17,
+    flexShrink: 1,
   },
   activeTimerText: {
     color: Colors.white,
     fontFamily: 'monospace',
     fontSize: 14,
     fontWeight: '900',
+    flexShrink: 0,
   },
   activeBannerDesc: {
-    color: Colors.slate400,
-    fontSize: 11,
-    lineHeight: 16,
-    marginBottom: 10,
+    color: Colors.slate200,
+    fontSize: 12,
+    lineHeight: 18,
+    flexShrink: 1,
   },
   submittingRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 10,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
   },
   submittingText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
+    lineHeight: 17,
     color: Colors.white,
+    flex: 1,
+    flexShrink: 1,
   },
   activeActionsRow: {
+    width: '100%',
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: 2,
   },
   trackingLinkBox: {
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    width: '100%',
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
     borderWidth: 1,
     borderColor: 'rgba(148, 163, 184, 0.25)',
     borderRadius: 12,
-    padding: 10,
-    marginBottom: 12,
+    padding: 12,
+    gap: 8,
   },
   trackingLinkHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 4,
   },
   trackingLinkLabel: {
     color: '#CBD5E1',
     fontSize: 11,
     fontWeight: '700',
+    lineHeight: 16,
+    flexShrink: 1,
   },
   trackingUrlText: {
     color: '#38BDF8',
     fontSize: 12,
     fontWeight: '600',
-    marginBottom: 8,
+    lineHeight: 17,
+    flexShrink: 1,
   },
   trackingLinkActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     gap: 8,
   },
@@ -1693,7 +1899,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    marginVertical: 10,
+    marginVertical: 12,
+    overflow: 'hidden',
   },
   outerGlowRing: {
     position: 'absolute',
@@ -1775,10 +1982,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.slate400,
     marginTop: 4,
+    lineHeight: 18,
     textAlign: 'center',
+    flexShrink: 1,
+    paddingHorizontal: 8,
   },
 
-  // 5b. Call 112 (Emergency Helpline) Button
+  // 5b. Call 112 (Emergency Helpline) & Call Police (100) Buttons
   call112Button: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1789,12 +1999,48 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 14,
     paddingHorizontal: 16,
-    marginBottom: 24,
     shadowColor: Colors.emergency.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
     elevation: 4,
+  },
+  call100Button: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#101D3D',
+    borderWidth: 1.5,
+    borderColor: Colors.emergency.primary,
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    marginTop: 12,
+    marginBottom: 24,
+    gap: 10,
+    shadowColor: Colors.emergency.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  call100IconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: Colors.emergency.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  call100ButtonText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.white,
+    letterSpacing: 0.3,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   call112Left: {
     flexDirection: 'row',
@@ -1912,15 +2158,18 @@ const styles = StyleSheet.create({
   // 7. Footer Note Box
   footerNoteBox: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
     paddingHorizontal: 16,
+    gap: 6,
   },
   footerNoteText: {
     fontSize: 11,
     color: Colors.slate400,
-    marginLeft: 6,
+    lineHeight: 16,
     textAlign: 'center',
+    flexShrink: 1,
   },
 });

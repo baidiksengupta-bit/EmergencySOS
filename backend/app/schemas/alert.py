@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models.alert import AlertStatus
 from app.schemas.live_session import WhatsAppDeliveryReport
 
@@ -35,6 +35,20 @@ class AlertCreate(AlertBase):
         max_length=64,
         description="Optional pre-started live tracking session_id (skips creating a duplicate session/WhatsApp dispatch)",
     )
+    status: Optional[AlertStatus] = Field(
+        None,
+        description="Optional initial status (e.g. CANCELLED when logging a cancelled countdown)",
+    )
+    cancellation_reason: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Optional cancellation reason when logging a cancelled alert",
+    )
+    contacts_notified: Optional[int] = Field(
+        None,
+        ge=0,
+        description="Optional client-side SMS contacts count when SMS dispatch runs on-device",
+    )
 
 
 class AlertCancel(BaseModel):
@@ -59,6 +73,15 @@ class AlertResponse(AlertBase):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @field_validator("triggered_at", "resolved_at", "created_at", "updated_at")
+    @classmethod
+    def ensure_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+        if v is None:
+            return None
+        if v.tzinfo is None:
+            return v.replace(tzinfo=timezone.utc)
+        return v.astimezone(timezone.utc)
+
 
 class AlertBreadcrumbDetail(BaseModel):
     id: int
@@ -70,6 +93,13 @@ class AlertBreadcrumbDetail(BaseModel):
     recorded_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def ensure_recorded_utc(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            return v.replace(tzinfo=timezone.utc)
+        return v.astimezone(timezone.utc)
 
 
 class AlertDetailResponse(AlertResponse):

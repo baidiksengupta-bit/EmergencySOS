@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,7 @@ import { Card } from '../../src/components/common/Card';
 import { Badge } from '../../src/components/common/Badge';
 import { Button } from '../../src/components/common/Button';
 import { useSOS } from '../../src/context/SOSContext';
+import { useAuth } from '../../src/context/AuthContext';
 import { AlertStatus, EmergencyHistoryItem } from '../../src/types';
 import { apiService } from '../../src/services/api';
 import { Ionicons } from '@expo/vector-icons';
@@ -33,68 +34,250 @@ const FILTER_OPTIONS: { label: string; value: StatusFilterOption }[] = [
   { label: 'Resolved', value: 'RESOLVED' },
 ];
 
+const getStatusBadgeVariant = (status?: string): 'danger' | 'warning' | 'success' | 'info' => {
+  switch (status?.toUpperCase()) {
+    case 'TRIGGERED':
+      return 'danger';
+    case 'RESOLVED':
+      return 'success';
+    case 'CANCELLED':
+      return 'warning';
+    case 'ACKNOWLEDGED':
+      return 'info';
+    default:
+      return 'danger';
+  }
+};
+
+const formatDateTime = (timestamp: string): string => {
+  try {
+    const d = new Date(timestamp);
+    if (isNaN(d.getTime())) return timestamp;
+    const timeStr = d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const dateStr = d.toLocaleDateString([], {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+    return `${dateStr} at ${timeStr}`;
+  } catch {
+    return timestamp;
+  }
+};
+
+interface HistoryAlertCardProps {
+  item: EmergencyHistoryItem;
+  onOpenMaps: (url?: string, lat?: number | null, lon?: number | null) => void;
+}
+
+const HistoryAlertCard = React.memo<HistoryAlertCardProps>(({ item, onOpenMaps }) => {
+  const hasLocation =
+    Boolean(item.location_address && item.location_address !== 'Location unavailable') ||
+    (item.latitude != null && item.longitude != null);
+
+  const locationDisplay =
+    item.location_address && item.location_address !== 'Location unavailable'
+      ? item.location_address
+      : item.latitude != null && item.longitude != null
+      ? `${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`
+      : 'Location unavailable';
+
+  const notifiedCount = item.contactsNotified ?? item.contacts_notified_count ?? 0;
+
+  return (
+    <Card
+      variant="navy"
+      style={styles.alertCard}
+      accessible={true}
+      accessibilityLabel={`Incident Alert ${item.id}, ${formatDateTime(item.timestamp)}, status ${item.status}, location: ${locationDisplay}`}
+    >
+      {/* Header Row */}
+      <View style={styles.cardTopRow}>
+        <View style={styles.alertIdBadge}>
+          <Ionicons name="shield" size={16} color={Colors.emergency.primary} />
+          <Text style={styles.alertIdText}>
+            {item.alert_id ? `ALERT #${item.alert_id}` : item.id}
+          </Text>
+        </View>
+        <Badge
+          label={item.status || 'TRIGGERED'}
+          variant={getStatusBadgeVariant(item.status)}
+        />
+      </View>
+
+      {/* Date & Time Row */}
+      <View style={styles.metaRow}>
+        <Ionicons name="calendar-outline" size={15} color={Colors.slate400} />
+        <Text style={styles.metaText}>{formatDateTime(item.timestamp)}</Text>
+      </View>
+
+      {/* Location Row */}
+      <View
+        style={[
+          styles.locationBox,
+          !hasLocation && styles.locationBoxUnavailable,
+        ]}
+      >
+        <Ionicons
+          name={hasLocation ? 'location-sharp' : 'location-outline'}
+          size={16}
+          color={hasLocation ? Colors.emergency.primary : Colors.slate400}
+        />
+        <View style={styles.locationTextCol}>
+          <Text style={styles.locationLabel}>COORDINATES / ADDRESS</Text>
+          <Text
+            style={[
+              styles.locationValue,
+              !hasLocation && styles.locationValueUnavailable,
+            ]}
+            numberOfLines={2}
+          >
+            {locationDisplay}
+          </Text>
+        </View>
+
+        {(item.google_maps_url || (item.latitude != null && item.longitude != null)) && (
+          <TouchableOpacity
+            onPress={() => onOpenMaps(item.google_maps_url, item.latitude, item.longitude)}
+            style={styles.mapActionBtn}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="View location in Google Maps"
+          >
+            <Ionicons name="open-outline" size={16} color={Colors.emergency.light} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Accuracy, Contacts Notified & Duration Row */}
+      <View style={styles.detailMetaRow}>
+        {item.accuracy != null && (
+          <View style={styles.accuracyPill}>
+            <Ionicons name="scan-outline" size={12} color={Colors.slate400} />
+            <Text style={styles.accuracyText}>
+              Accuracy ±{item.accuracy.toFixed(1)}m
+            </Text>
+          </View>
+        )}
+        {notifiedCount > 0 && (
+          <View style={styles.accuracyPill}>
+            <Ionicons name="people-outline" size={12} color={Colors.slate400} />
+            <Text style={styles.accuracyText}>
+              {notifiedCount} {notifiedCount === 1 ? 'contact' : 'contacts'} notified
+            </Text>
+          </View>
+        )}
+        {item.duration_minutes != null && (
+          <View style={styles.durationPill}>
+            <Ionicons name="time-outline" size={12} color={Colors.slate400} />
+            <Text style={styles.durationText}>
+              Active: {item.duration_minutes} min
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {/* Message / Cancellation Reason Footer */}
+      <View style={styles.cardFooter}>
+        <Ionicons name="information-circle-outline" size={14} color={Colors.navy[500]} />
+        <Text style={styles.cardFooterText} numberOfLines={2}>
+          {item.notes || item.message || 'Emergency broadcast event recorded.'}
+        </Text>
+      </View>
+    </Card>
+  );
+});
+
 export default function HistoryScreen() {
   const { history, clearHistory, refreshHistory, themeColors } = useSOS();
+  const { user } = useAuth();
 
   const [backendStatus, setBackendStatus] = useState<'connected' | 'offline' | 'checking'>('checking');
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<StatusFilterOption>('ALL');
 
-  // Load backend history records and merge with local records
-  const loadHistory = async (showLoading = false, filter?: StatusFilterOption) => {
-    if (showLoading) setIsLoading(true);
-    const activeFilter = filter !== undefined ? filter : selectedFilter;
-    const queryFilter: AlertStatus | undefined = activeFilter === 'ALL' ? undefined : activeFilter;
+  const targetUserId = user?.id ?? 1;
 
-    try {
-      // Direct health / getHistory check to update backend connectivity state
-      const backendAlerts = await apiService.getHistory({ status_filter: queryFilter });
-      if (Array.isArray(backendAlerts)) {
-        setBackendStatus('connected');
+  // Load backend history records once per sync and merge with AsyncStorage records
+  const loadHistory = useCallback(
+    async (showLoading = false) => {
+      if (showLoading) setIsLoading(true);
+      try {
+        const [healthOutcome] = await Promise.allSettled([
+          apiService.checkHealth(),
+          refreshHistory(undefined, targetUserId),
+        ]);
+        if (healthOutcome.status === 'fulfilled') {
+          setBackendStatus('connected');
+        } else {
+          setBackendStatus('offline');
+        }
+      } catch (err) {
+        console.warn('[HistoryScreen] Backend history unreachable, showing local records:', err);
+        setBackendStatus('offline');
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-      await refreshHistory(queryFilter);
-    } catch (err) {
-      console.warn('Backend history unreachable, using local demo records:', err);
-      setBackendStatus('offline');
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  };
+    },
+    [refreshHistory, targetUserId]
+  );
 
   useFocusEffect(
     useCallback(() => {
-      loadHistory(false, selectedFilter);
-    }, [selectedFilter])
+      loadHistory(false);
+    }, [loadHistory])
   );
 
   useEffect(() => {
-    loadHistory(true, selectedFilter);
+    loadHistory(true);
+  }, [loadHistory]);
+
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    await loadHistory(false);
+  }, [loadHistory]);
+
+  const handleFilterSelect = useCallback((opt: StatusFilterOption) => {
+    setSelectedFilter(opt);
   }, []);
 
-  const handleRefresh = async () => {
-    setIsRefreshing(true);
-    await loadHistory(false, selectedFilter);
-  };
+  // Deduplicate by id / alert_id, filter cleanly, and sort newest first
+  const displayHistory = useMemo(() => {
+    const dedupMap = new Map<string, EmergencyHistoryItem>();
+    for (const item of history) {
+      if (!item || !item.id) continue;
+      const key = item.alert_id ? `ALERT-${item.alert_id}` : item.id;
+      if (!dedupMap.has(key)) {
+        dedupMap.set(key, item);
+      }
+    }
 
-  const handleFilterSelect = (opt: StatusFilterOption) => {
-    setSelectedFilter(opt);
-    loadHistory(false, opt);
-  };
+    return Array.from(dedupMap.values())
+      .filter((item) => {
+        if (selectedFilter === 'ALL') return true;
+        const normalizedStatus = (item.status || 'TRIGGERED').toUpperCase();
+        if (selectedFilter === 'TRIGGERED') {
+          return (
+            normalizedStatus === 'TRIGGERED' ||
+            normalizedStatus.includes('LOCAL') ||
+            normalizedStatus.includes('DEMO')
+          );
+        }
+        return normalizedStatus === selectedFilter.toUpperCase();
+      })
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  }, [history, selectedFilter]);
 
-  // Filter and sort display list
-  const displayHistory = history
-    .filter((item) => {
-      if (selectedFilter === 'ALL') return true;
-      return item.status?.toUpperCase() === selectedFilter.toUpperCase();
-    })
-    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-
-  const confirmClearHistory = () => {
+  const confirmClearHistory = useCallback(() => {
     Alert.alert(
       'Clear Alert History?',
-      'Are you sure you want to clear all local demo alert records from this device? This action cannot be undone.',
+      'Are you sure you want to clear all local alert records from this device? This action cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -106,50 +289,33 @@ export default function HistoryScreen() {
         },
       ]
     );
-  };
+  }, [clearHistory]);
 
-  const getStatusBadgeVariant = (status?: string): 'danger' | 'warning' | 'success' | 'info' => {
-    switch (status?.toUpperCase()) {
-      case 'TRIGGERED':
-        return 'danger';
-      case 'RESOLVED':
-        return 'success';
-      case 'CANCELLED':
-        return 'warning';
-      case 'ACKNOWLEDGED':
-        return 'info';
-      default:
-        return 'danger';
-    }
-  };
-
-  const formatDateTime = (timestamp: string): string => {
+  const openGoogleMaps = useCallback((url?: string, lat?: number | null, lon?: number | null) => {
     try {
-      const d = new Date(timestamp);
-      const timeStr = d.toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      const dateStr = d.toLocaleDateString([], {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-      return `${dateStr} at ${timeStr}`;
+      const targetUrl =
+        url ||
+        (lat != null && lon != null
+          ? `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`
+          : null);
+      if (targetUrl) {
+        Linking.openURL(targetUrl).catch(() => {
+          Alert.alert('Unable to Open Map', 'Could not open the location link on this device.');
+        });
+      }
     } catch {
-      return timestamp;
+      Alert.alert('Unable to Open Map', 'Could not open the location link on this device.');
     }
-  };
+  }, []);
 
-  const openGoogleMaps = (url?: string, lat?: number | null, lon?: number | null) => {
-    const targetUrl = url || (lat != null && lon != null ? `https://www.google.com/maps/search/?api=1&query=${lat},${lon}` : null);
-    if (targetUrl) {
-      Linking.openURL(targetUrl).catch(() => {
-        Alert.alert('Unable to Open Map', 'Could not open the location link on this device.');
-      });
-    }
-  };
+  const renderAlertItem = useCallback(
+    ({ item }: { item: EmergencyHistoryItem }) => (
+      <HistoryAlertCard item={item} onOpenMaps={openGoogleMaps} />
+    ),
+    [openGoogleMaps]
+  );
+
+  const keyExtractor = useCallback((item: EmergencyHistoryItem) => item.id, []);
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.container, { backgroundColor: themeColors.background }]}>
@@ -198,7 +364,7 @@ export default function HistoryScreen() {
             </Text>
           </View>
           <TouchableOpacity
-            onPress={() => loadHistory(true, selectedFilter)}
+            onPress={() => loadHistory(true)}
             style={[styles.syncRefreshBtn, { backgroundColor: themeColors.isDark ? Colors.navy[700] : '#E2E8F0' }]}
             disabled={isLoading || isRefreshing}
             accessible={true}
@@ -250,13 +416,13 @@ export default function HistoryScreen() {
           </ScrollView>
         </View>
 
-        {/* Privacy Notice Banner */}
+        {/* Audit Trail Notice Banner */}
         <View style={styles.privacyBanner}>
           <Ionicons name="shield-checkmark" size={18} color={Colors.success} />
           <View style={styles.privacyTextCol}>
-            <Text style={styles.privacyBannerTitle}>INCIDENT TELEMETRY & AUDIT TRAIL</Text>
+            <Text style={styles.privacyBannerTitle}>INCIDENT TELEMETRY &amp; AUDIT TRAIL</Text>
             <Text style={styles.privacyBannerSub}>
-              Alerts recorded locally and backed by your FastAPI backend service. Real emergency dispatches and live emergency calls (112 / 100) are disabled.
+              Every SOS trigger and cancelled countdown is saved to device storage and synced with the FastAPI backend.
             </Text>
           </View>
         </View>
@@ -269,12 +435,15 @@ export default function HistoryScreen() {
         ) : (
           <FlatList
             data={displayHistory}
-            keyExtractor={(item) => item.id}
+            keyExtractor={keyExtractor}
+            renderItem={renderAlertItem}
             contentContainerStyle={[
               styles.listContent,
               displayHistory.length === 0 && styles.listContentEmpty,
             ]}
             showsVerticalScrollIndicator={false}
+            removeClippedSubviews={true}
+            initialNumToRender={10}
             refreshControl={
               <RefreshControl
                 refreshing={isRefreshing}
@@ -283,117 +452,17 @@ export default function HistoryScreen() {
                 colors={[Colors.emergency.primary]}
               />
             }
-            renderItem={({ item }) => {
-              const hasLocation =
-                item.location_address &&
-                item.location_address !== 'Location unavailable';
-
-              return (
-                <Card
-                  variant="navy"
-                  style={styles.alertCard}
-                  accessible={true}
-                  accessibilityLabel={`Incident Alert ${item.id}, ${formatDateTime(item.timestamp)}, status ${item.status}, location: ${item.location_address || 'unavailable'}`}
-                >
-                  {/* Header Row */}
-                  <View style={styles.cardTopRow}>
-                    <View style={styles.alertIdBadge}>
-                      <Ionicons name="shield" size={16} color={Colors.emergency.primary} />
-                      <Text style={styles.alertIdText}>
-                        {item.alert_id ? `ALERT #${item.alert_id}` : item.id}
-                      </Text>
-                    </View>
-                    <Badge
-                      label={item.status || 'TRIGGERED'}
-                      variant={getStatusBadgeVariant(item.status)}
-                    />
-                  </View>
-
-                  {/* Date & Time Row */}
-                  <View style={styles.metaRow}>
-                    <Ionicons name="calendar-outline" size={15} color={Colors.slate400} />
-                    <Text style={styles.metaText}>{formatDateTime(item.timestamp)}</Text>
-                  </View>
-
-                  {/* Location Row */}
-                  <View
-                    style={[
-                      styles.locationBox,
-                      !hasLocation && styles.locationBoxUnavailable,
-                    ]}
-                  >
-                    <Ionicons
-                      name={hasLocation ? 'location-sharp' : 'location-outline'}
-                      size={16}
-                      color={hasLocation ? Colors.emergency.primary : Colors.slate400}
-                    />
-                    <View style={styles.locationTextCol}>
-                      <Text style={styles.locationLabel}>COORDINATES / ADDRESS</Text>
-                      <Text
-                        style={[
-                          styles.locationValue,
-                          !hasLocation && styles.locationValueUnavailable,
-                        ]}
-                        numberOfLines={2}
-                      >
-                        {item.location_address || 'Location unavailable'}
-                      </Text>
-                    </View>
-
-                    {item.google_maps_url && (
-                      <TouchableOpacity
-                        onPress={() => openGoogleMaps(item.google_maps_url, item.latitude, item.longitude)}
-                        style={styles.mapActionBtn}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="View location in Google Maps"
-                      >
-                        <Ionicons name="open-outline" size={16} color={Colors.emergency.light} />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  {/* Accuracy & Duration Row */}
-                  <View style={styles.detailMetaRow}>
-                    {item.accuracy != null && (
-                      <View style={styles.accuracyPill}>
-                        <Ionicons name="scan-outline" size={12} color={Colors.slate400} />
-                        <Text style={styles.accuracyText}>
-                          Accuracy ±{item.accuracy.toFixed(1)}m
-                        </Text>
-                      </View>
-                    )}
-                    {item.duration_minutes != null && (
-                      <View style={styles.durationPill}>
-                        <Ionicons name="time-outline" size={12} color={Colors.slate400} />
-                        <Text style={styles.durationText}>
-                          Active: {item.duration_minutes} min
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* Demo Notice / Cancellation Reason Footer */}
-                  <View style={styles.cardFooter}>
-                    <Ionicons name="information-circle-outline" size={14} color={Colors.navy[500]} />
-                    <Text style={styles.cardFooterText} numberOfLines={2}>
-                      {item.notes || 'Emergency broadcast event recorded.'}
-                    </Text>
-                  </View>
-                </Card>
-              );
-            }}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <View style={styles.emptyIconCircle}>
                   <Ionicons name="time-outline" size={54} color={Colors.slate400} />
                 </View>
                 <Text style={styles.emptyTitle}>
-                  {selectedFilter === 'ALL' ? 'No Alert History' : `No ${selectedFilter} Alerts`}
+                  {selectedFilter === 'ALL' ? 'No Incidents Recorded' : `No ${selectedFilter} Alerts`}
                 </Text>
                 <Text style={styles.emptySubtitle}>
                   {selectedFilter === 'ALL'
-                    ? 'Alert records will appear here whenever an emergency broadcast is triggered from the SOS button.'
+                    ? 'Alert records will appear here whenever an emergency broadcast is triggered or cancelled from the SOS button.'
                     : `No incident records matching status filter "${selectedFilter}" were found.`}
                 </Text>
                 <View style={styles.emptyNoticePill}>
@@ -546,7 +615,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.slate400,
     marginTop: 2,
-    lineHeight: 15,
+    lineHeight: 16,
   },
 
   // Loading state
@@ -659,6 +728,7 @@ const styles = StyleSheet.create({
 
   detailMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginBottom: 10,
@@ -762,5 +832,6 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     borderColor: 'rgba(220, 38, 38, 0.4)',
     backgroundColor: 'rgba(220, 38, 38, 0.06)',
+    width: '100%',
   },
 });
