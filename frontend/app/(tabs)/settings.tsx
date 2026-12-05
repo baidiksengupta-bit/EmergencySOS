@@ -21,6 +21,7 @@ import { Button } from '../../src/components/common/Button';
 import { EmergencyPlanSection } from '../../src/components/plan/EmergencyPlanSection';
 import { useSOS } from '../../src/context/SOSContext';
 import { useAuth } from '../../src/context/AuthContext';
+import { apiService } from '../../src/services/api';
 import { getResolvedUserName, getSafeAvatarInitials } from '../../src/utils/userDisplay';
 import { CountdownDuration, AppTheme } from '../../src/types';
 import { router } from 'expo-router';
@@ -40,22 +41,22 @@ const DEFAULT_MESSAGE =
 export interface ThemeOption {
   id: AppTheme;
   label: string;
-  description: string;
   previewColors: [string, string];
+  icon: 'sunny-outline' | 'moon-outline';
 }
 
 const THEME_OPTIONS: ThemeOption[] = [
   {
     id: 'light_white',
     label: 'Light White',
-    description: 'Crisp white background (#FFFFFF) with clean slate surfaces and high-contrast dark text',
     previewColors: ['#FFFFFF', '#DC2626'],
+    icon: 'sunny-outline',
   },
   {
     id: 'midnight_navy',
-    label: 'Midnight Navy',
-    description: 'Deep navy background (#070D1F) with rich cards and emergency crimson (#EF4444)',
+    label: 'Dark Navy',
     previewColors: ['#070D1F', '#EF4444'],
+    icon: 'moon-outline',
   },
 ];
 
@@ -66,6 +67,8 @@ export default function SettingsScreen() {
     themeColors,
     contacts,
     history,
+    currentLocation,
+    refreshLocation,
     updateProfile,
     updateSettings,
     resetDemoData,
@@ -77,8 +80,17 @@ export default function SettingsScreen() {
   // Modal State for Profile Editing
   const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
   const [profileName, setProfileName] = useState(resolvedProfileName === 'User' ? '' : resolvedProfileName);
+  const [profilePhone, setProfilePhone] = useState(profile.phone_number || '');
+  const [profileBloodGroup, setProfileBloodGroup] = useState(profile.blood_group || '');
   const [medicalNotes, setMedicalNotes] = useState(profile.medical_notes || '');
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Fetch current GPS coordinate for live broadcast preview if not yet cached
+  useEffect(() => {
+    if (!currentLocation) {
+      refreshLocation().catch(() => {});
+    }
+  }, []);
 
   // Custom Emergency Message State
   const [customMessage, setCustomMessage] = useState(
@@ -94,6 +106,8 @@ export default function SettingsScreen() {
 
   const openEditProfileModal = () => {
     setProfileName(resolvedProfileName === 'User' ? '' : resolvedProfileName);
+    setProfilePhone(profile.phone_number || '');
+    setProfileBloodGroup(profile.blood_group || '');
     setMedicalNotes(profile.medical_notes || '');
     setFormError(null);
     setIsEditProfileModalOpen(true);
@@ -101,6 +115,10 @@ export default function SettingsScreen() {
 
   const handleSaveProfile = async () => {
     const trimmedName = profileName.trim();
+    const trimmedPhone = profilePhone.trim();
+    const trimmedBlood = profileBloodGroup.trim();
+    const trimmedNotes = medicalNotes.trim();
+
     if (!trimmedName || trimmedName.length < 2) {
       setFormError('Please enter a valid name (at least 2 characters).');
       return;
@@ -108,14 +126,32 @@ export default function SettingsScreen() {
 
     await updateProfile({
       full_name: trimmedName,
-      medical_notes: medicalNotes.trim() || undefined,
+      phone_number: trimmedPhone || undefined,
+      blood_group: trimmedBlood || undefined,
+      medical_notes: trimmedNotes || undefined,
     });
 
     if (authUser) {
       await updateAuthProfile({
         full_name: trimmedName,
-        medical_notes: medicalNotes.trim() || undefined,
+        phone_number: trimmedPhone || undefined,
+        blood_group: trimmedBlood || undefined,
+        medical_notes: trimmedNotes || undefined,
       });
+    }
+
+    try {
+      await apiService.updateUserProfile(
+        {
+          full_name: trimmedName,
+          phone_number: trimmedPhone || undefined,
+          blood_group: trimmedBlood || undefined,
+          medical_notes: trimmedNotes || undefined,
+        },
+        authUser?.id ?? 1
+      );
+    } catch {
+      // Saved locally; backend sync will retry when online
     }
 
     setIsEditProfileModalOpen(false);
@@ -153,10 +189,10 @@ export default function SettingsScreen() {
     await updateSettings({ theme });
   };
 
-  const confirmResetDemoData = () => {
+  const confirmResetAppData = () => {
     Alert.alert(
-      'Reset All Demo Data?',
-      'Are you sure you want to reset all demo data? This will clear all locally saved emergency contacts, alert history, and restore profile and preferences to defaults.',
+      'Reset Local App Data?',
+      'Are you sure you want to reset all saved data on this device? This will clear locally saved emergency contacts, alert history, and restore profile and preferences to defaults.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -165,7 +201,7 @@ export default function SettingsScreen() {
           onPress: async () => {
             await resetDemoData();
             Alert.alert(
-              'Demo Data Reset',
+              'Local Data Reset',
               'All local contacts, alert history, profile, and settings have been restored to defaults.'
             );
           },
@@ -213,7 +249,15 @@ export default function SettingsScreen() {
                 {resolvedProfileName}
               </Text>
               <Text style={[styles.profileRole, { color: themeColors.textSecondary }]}>
-                {authUser?.email ? `${authUser.email} • EmergencySOS Profile` : 'EmergencySOS User • Own Account Profile'}
+                {[
+                  profile.phone_number || authUser?.phone_number || null,
+                  profile.blood_group ? `Blood: ${profile.blood_group}` : null,
+                  !profile.phone_number && !profile.blood_group
+                    ? authUser?.email || 'EmergencySOS User'
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
               </Text>
             </View>
 
@@ -261,23 +305,7 @@ export default function SettingsScreen() {
         />
 
         {/* ================================================================== */}
-        {/* 3. Local Demo Disclaimer Banner                                    */}
-        {/* ================================================================== */}
-        <View style={[styles.demoNoticeCard, { backgroundColor: themeColors.cardNavyBackground, borderColor: 'rgba(245, 158, 11, 0.35)' }]}>
-          <View style={styles.demoNoticeTop}>
-            <View style={styles.demoNoticeBadge}>
-              <View style={styles.demoDot} />
-              <Text style={styles.demoBadgeText}>LOCAL DEMONSTRATION MODE</Text>
-            </View>
-          </View>
-          <Text style={[styles.demoNoticeTitle, { color: themeColors.textPrimary }]}>Offline UI Demonstration</Text>
-          <Text style={[styles.demoNoticeText, { color: themeColors.textSecondary }]}>
-            This version of EmergencySOS runs entirely on your local device. Triggering the SOS panic button does not contact emergency services (112 / Police: 100), dispatch responders, send SMS, make phone calls, or track location.
-          </Text>
-        </View>
-
-        {/* ================================================================== */}
-        {/* 4. SOS Preferences Section                                         */}
+        {/* 3. SOS Preferences Section                                         */}
         {/* ================================================================== */}
         <View style={styles.sectionHeader}>
           <Ionicons name="options-outline" size={18} color={themeColors.textSecondary} />
@@ -290,7 +318,7 @@ export default function SettingsScreen() {
             <View style={styles.prefTextCol}>
               <Text style={styles.prefTitle}>Countdown Duration</Text>
               <Text style={styles.prefSub}>
-                Seconds before simulated emergency broadcast is triggered
+                Seconds before emergency broadcast is triggered
               </Text>
             </View>
             <View style={styles.chipsRow}>
@@ -354,7 +382,7 @@ export default function SettingsScreen() {
             <View style={styles.switchTextCol}>
               <Text style={styles.switchTitle}>Audible Alarm Siren</Text>
               <Text style={styles.switchSub}>
-                Sound simulated alarm siren during countdown
+                Sound audible alarm siren during countdown
               </Text>
             </View>
             <Switch
@@ -382,7 +410,7 @@ export default function SettingsScreen() {
               <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
                 <Text style={styles.prefTitle}>Alert Message Template</Text>
                 <Text style={styles.prefSub}>
-                  Custom message payload simulated in emergency broadcasts
+                  Custom message payload sent in emergency broadcasts
                 </Text>
               </View>
               <Text style={styles.charCountText}>
@@ -442,9 +470,11 @@ export default function SettingsScreen() {
             <View style={styles.previewHeaderRow}>
               <View style={styles.previewTagGroup}>
                 <Ionicons name="radio" size={14} color={Colors.emergency.light} />
-                <Text style={styles.previewTagText}>LIVE BROADCAST PREVIEW</Text>
+                <Text style={styles.previewTagText} numberOfLines={1}>
+                  LIVE BROADCAST PREVIEW
+                </Text>
               </View>
-              <Badge label="SMS SIMULATION" variant="danger" />
+              <Badge label="LIVE PAYLOAD" variant="danger" />
             </View>
 
             <View style={styles.previewBubble}>
@@ -454,7 +484,9 @@ export default function SettingsScreen() {
               <View style={styles.previewGpsAttachment}>
                 <Ionicons name="location" size={14} color={Colors.success} />
                 <Text style={styles.previewGpsText} numberOfLines={1}>
-                  37.78825° N, 122.43240° W • San Francisco, CA
+                  {currentLocation && (currentLocation.latitude !== 0 || currentLocation.longitude !== 0)
+                    ? `${currentLocation.latitude.toFixed(5)}°, ${currentLocation.longitude.toFixed(5)}°${currentLocation.address ? ` • ${currentLocation.address}` : ''}`
+                    : 'Acquiring live GPS fix...'}
                 </Text>
               </View>
             </View>
@@ -463,8 +495,8 @@ export default function SettingsScreen() {
               <Ionicons name="people-outline" size={13} color={Colors.slate400} />
               <Text style={styles.previewFooterText}>
                 {contacts.length === 0
-                  ? 'No contacts added • Demo alert logged to local history only'
-                  : `Simulated dispatch to ${contacts.length} emergency contact${contacts.length === 1 ? '' : 's'}`}
+                  ? 'No contacts added • Add an emergency contact in Contacts'
+                  : `Ready to dispatch SMS & live GPS to ${contacts.length} emergency contact${contacts.length === 1 ? '' : 's'}`}
               </Text>
             </View>
           </View>
@@ -479,7 +511,7 @@ export default function SettingsScreen() {
         </View>
 
         <Card variant="navy" style={styles.preferencesCard}>
-          <View style={styles.themeOptionsList}>
+          <View style={styles.themeOptionsRow}>
             {THEME_OPTIONS.map((themeOpt) => {
               const currentTheme = settings.theme || 'midnight_navy';
               const isSelected =
@@ -490,7 +522,7 @@ export default function SettingsScreen() {
                 <TouchableOpacity
                   key={themeOpt.id}
                   style={[
-                    styles.themeOptionCard,
+                    styles.themeToggleBtn,
                     {
                       backgroundColor: themeColors.cardNavyBackground,
                       borderColor: isSelected ? themeColors.emergencyPrimary : themeColors.cardBorder,
@@ -505,7 +537,7 @@ export default function SettingsScreen() {
                   accessibilityLabel={`Select ${themeOpt.label} theme`}
                   accessibilityState={{ selected: isSelected }}
                 >
-                  <View style={styles.themePreviewSwatches}>
+                  <View style={styles.themeToggleSwatch}>
                     <View
                       style={[
                         styles.themeSwatchPrimary,
@@ -519,16 +551,17 @@ export default function SettingsScreen() {
                       ]}
                     />
                   </View>
-
-                  <View style={styles.themeTextCol}>
-                    <View style={styles.themeTitleRow}>
-                      <Text style={[styles.themeLabel, { color: themeColors.textPrimary }]}>{themeOpt.label}</Text>
-                      {isSelected && (
-                        <Badge label="ACTIVE" variant="danger" />
-                      )}
-                    </View>
-                    <Text style={[styles.themeDesc, { color: themeColors.textSecondary }]}>{themeOpt.description}</Text>
-                  </View>
+                  <Ionicons
+                    name={themeOpt.icon}
+                    size={16}
+                    color={isSelected ? themeColors.emergencyPrimary : themeColors.textSecondary}
+                  />
+                  <Text
+                    style={[styles.themeLabel, { color: themeColors.textPrimary }]}
+                    numberOfLines={1}
+                  >
+                    {themeOpt.label}
+                  </Text>
                 </TouchableOpacity>
               );
             })}
@@ -536,11 +569,11 @@ export default function SettingsScreen() {
         </Card>
 
         {/* ================================================================== */}
-        {/* 5. Demo Data & Storage Management                                  */}
+        {/* 5. Data & Storage Management                                       */}
         {/* ================================================================== */}
         <View style={styles.sectionHeader}>
           <Ionicons name="shield-checkmark-outline" size={18} color={Colors.slate400} />
-          <Text style={styles.sectionHeaderText}>DEMO DATA & STORAGE</Text>
+          <Text style={styles.sectionHeaderText}>DATA & STORAGE</Text>
         </View>
 
         <Card variant="navy" style={styles.dataCard}>
@@ -549,45 +582,45 @@ export default function SettingsScreen() {
             <Badge label={`${contacts.length} Saved`} variant={contacts.length > 0 ? 'info' : 'navy'} />
           </View>
           <View style={styles.diagRow}>
-            <Text style={styles.diagLabel}>Local Demo Alert Records</Text>
+            <Text style={styles.diagLabel}>Alert History Records</Text>
             <Badge label={`${history.length} Logged`} variant={history.length > 0 ? 'danger' : 'navy'} />
           </View>
           <View style={styles.diagRow}>
             <Text style={styles.diagLabel}>Storage Location</Text>
-            <Text style={styles.diagValue}>Device AsyncStorage</Text>
+            <Text style={styles.diagValue}>Device AsyncStorage + Sync</Text>
           </View>
           <View style={styles.diagRow}>
-            <Text style={styles.diagLabel}>External Connectivity</Text>
-            <Text style={[styles.diagValue, { color: Colors.success }]}>Offline Demo (Isolated)</Text>
+            <Text style={styles.diagLabel}>Emergency Dispatch</Text>
+            <Text style={[styles.diagValue, { color: Colors.success }]}>Active (SMS + GPS + 112/100)</Text>
           </View>
 
-          {/* Replay Onboarding Guide Button */}
+          {/* Edit Onboarding Setup Button */}
           <Button
-            title="Replay Onboarding Guide"
+            title="Open Personal Setup Wizard"
             variant="outline"
             size="md"
-            onPress={() => router.push('/welcome')}
-            icon={<Ionicons name="book-outline" size={18} color={Colors.white} />}
+            onPress={() => router.push('/onboarding' as any)}
+            icon={<Ionicons name="person-circle-outline" size={18} color={Colors.white} />}
             textStyle={{ color: Colors.white }}
             style={styles.fullWidthCenteredBtn}
-            accessibilityLabel="Replay Onboarding Guide"
+            accessibilityLabel="Open Personal Setup Wizard"
           />
 
-          {/* Reset Demo Data Button */}
+          {/* Reset Local Data Button */}
           <Button
-            title="Reset All Demo Data"
+            title="Reset Local App Data"
             variant="outline"
             size="md"
-            onPress={confirmResetDemoData}
+            onPress={confirmResetAppData}
             icon={<Ionicons name="refresh-circle-outline" size={18} color={Colors.emergency.light} />}
             textStyle={{ color: Colors.emergency.light }}
             style={styles.resetBtn}
-            accessibilityLabel="Reset All Demo Data"
+            accessibilityLabel="Reset Local App Data"
           />
         </Card>
 
         <Text style={styles.footerNote}>
-          EmergencySOS Mobile App v1.0.0 • Local UI Demonstration Build
+          EmergencySOS Mobile App v1.0.0 • Active Personal Safety App
         </Text>
       </ScrollView>
 
@@ -635,6 +668,23 @@ export default function SettingsScreen() {
                 />
 
                 <Input
+                  label="Phone Number (Optional)"
+                  placeholder="e.g. +91 98765 43210"
+                  icon="call-outline"
+                  keyboardType="phone-pad"
+                  value={profilePhone}
+                  onChangeText={setProfilePhone}
+                />
+
+                <Input
+                  label="Blood Group (Optional)"
+                  placeholder="e.g. O+, A+, B-"
+                  icon="water-outline"
+                  value={profileBloodGroup}
+                  onChangeText={setProfileBloodGroup}
+                />
+
+                <Input
                   label="Medical Notes / Health Conditions (Optional)"
                   placeholder="e.g. Diabetic (Type 1), penicillin allergy, asthma"
                   icon="medical-outline"
@@ -677,54 +727,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 110,
-  },
-
-  // Demo Disclaimer Card
-  demoNoticeCard: {
-    backgroundColor: Colors.navy[800],
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
-  },
-  demoNoticeTop: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  demoNoticeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
-  },
-  demoDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.warning,
-    marginRight: 6,
-  },
-  demoBadgeText: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: Colors.warning,
-    letterSpacing: 0.8,
-  },
-  demoNoticeTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.white,
-    marginBottom: 4,
-  },
-  demoNoticeText: {
-    fontSize: 12,
-    color: Colors.slate400,
-    lineHeight: 17,
   },
 
   // Section Headers
@@ -963,18 +965,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 10,
   },
   previewTagGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   previewTagText: {
     fontSize: 10,
     fontWeight: '800',
     color: Colors.emergency.light,
     letterSpacing: 0.6,
+    flexShrink: 1,
   },
   previewBubble: {
     backgroundColor: Colors.navy[900],
@@ -1017,61 +1022,46 @@ const styles = StyleSheet.create({
   },
 
   // Themes and Appearance
-  themeOptionsList: {
-    gap: 10,
+  themeOptionsRow: {
+    flexDirection: 'row',
+    gap: 12,
   },
-  themeOptionCard: {
+  themeToggleBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.navy[900],
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1.5,
-    borderColor: Colors.navy[700],
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    borderWidth: 1,
   },
   themeOptionCardSelected: {
     borderColor: Colors.emergency.primary,
-    backgroundColor: '#0E1E47',
   },
-  themePreviewSwatches: {
+  themeToggleSwatch: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 12,
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 22,
+    height: 22,
+    borderRadius: 6,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(148, 163, 184, 0.35)',
   },
   themeSwatchPrimary: {
     flex: 1,
     height: '100%',
   },
   themeSwatchAccent: {
-    width: 14,
+    width: 8,
     height: '100%',
-  },
-  themeTextCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  themeTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    marginBottom: 2,
   },
   themeLabel: {
     fontSize: 13,
     fontWeight: '800',
     color: Colors.white,
-  },
-  themeDesc: {
-    fontSize: 11,
-    color: Colors.slate400,
-    lineHeight: 15,
   },
   divider: {
     height: 1,

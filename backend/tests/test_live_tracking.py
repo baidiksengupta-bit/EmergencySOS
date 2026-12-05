@@ -368,3 +368,31 @@ def test_pre_cancelled_countdown_saved_and_listed_in_history(client, auth_user):
     assert any(item["id"] == created["id"] and item["status"] == "CANCELLED" for item in items)
 
 
+def test_update_user_profile_patch_and_user_id_fallback(client, auth_user):
+    """PATCH /api/v1/auth/me updates profile fields with bearer auth or ?user_id fallback."""
+    patch_res = client.patch(
+        "/api/v1/auth/me",
+        json={
+            "full_name": "Baidik Sengupta",
+            "phone_number": "+919876543210",
+            "blood_group": "B+",
+            "allergies": "None",
+            "medical_notes": "Blood Group: B+",
+        },
+        headers=auth_user["headers"],
+    )
+    assert patch_res.status_code == 200
+    updated = patch_res.json()
+    assert updated["full_name"] == "Baidik Sengupta"
+    assert updated["phone_number"] == "+919876543210"
+    assert updated["blood_group"] == "B+"
+
+    fallback_res = client.patch(
+        f"/api/v1/auth/me?user_id={auth_user['user_id']}",
+        json={"blood_group": "O+"},
+    )
+    assert fallback_res.status_code == 200
+    assert fallback_res.json()["blood_group"] == "O+"
+
+
+

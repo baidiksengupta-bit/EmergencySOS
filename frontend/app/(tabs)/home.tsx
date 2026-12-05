@@ -363,9 +363,9 @@ export default function HomeScreen() {
           setCountdownValue((prev) => prev - 1);
         }, 1000);
       } else {
-        // Countdown reached 0 -> Trigger simulated emergency event
+        // Countdown reached 0 -> Trigger active SOS emergency dispatch
         setIsCountingDown(false);
-        triggerSimulatedEmergency();
+        triggerEmergencyDispatch();
       }
     } else {
       if (countdownTimerRef.current) {
@@ -508,8 +508,8 @@ export default function HomeScreen() {
     setCountdownValue(settings?.countdown_seconds || 5);
     Alert.alert('Alert Aborted', 'Emergency countdown cancelled. You are safe in Standby Mode.');
 
-    const locLat = currentLocation?.latitude ?? 37.78825;
-    const locLon = currentLocation?.longitude ?? -122.4324;
+    const locLat = currentLocation?.latitude ?? 0;
+    const locLon = currentLocation?.longitude ?? 0;
     const locAcc = currentLocation?.accuracy ?? null;
     const locAddress =
       currentLocation?.address ||
@@ -568,17 +568,17 @@ export default function HomeScreen() {
     }
   }, [settings?.countdown_seconds, currentLocation, user?.id, addDemoAlertRecord, updateHistoryRecord]);
 
-  // Skip countdown and immediately trigger demo
+  // Skip countdown and immediately trigger SOS
   const handleInstantTrigger = () => {
     Vibration.cancel();
     setIsCountingDown(false);
-    triggerSimulatedEmergency();
+    triggerEmergencyDispatch();
   };
 
   // ============================================================================
-  // 3. UI Demonstration Emergency Mode, Native SMS Dispatch & FastAPI Backend SOS
+  // 3. Active Emergency Mode, Native SMS Dispatch & FastAPI Backend SOS
   // ============================================================================
-  const triggerSimulatedEmergency = async () => {
+  const triggerEmergencyDispatch = async () => {
     // Prevent double-dispatching if user taps repeatedly
     if (isSubmittingRef.current) return;
     isSubmittingRef.current = true;
@@ -664,8 +664,8 @@ export default function HomeScreen() {
 
           // Determine latest coordinates & reverse-geocoded address
           let locAddress = 'Location unavailable';
-          let locLat = 37.78825;
-          let locLon = -122.43240;
+          let locLat = 0;
+          let locLon = 0;
           let locAccuracy: number | null = 10;
           let hasLiveGpsFix = false;
 
@@ -987,11 +987,6 @@ export default function HomeScreen() {
               <Text style={[styles.tagline, { color: themeColors.textSecondary }]}>Your Safety, One Tap Away.</Text>
             </View>
           </View>
-
-          <View style={styles.demoModeBadge}>
-            <View style={styles.demoDot} />
-            <Text style={styles.demoModeText}>UI DEMO MODE</Text>
-          </View>
         </View>
 
         {/* ==================================================================== */}
@@ -1098,9 +1093,9 @@ export default function HomeScreen() {
             </View>
 
             <Text style={[styles.gpsCoordsText, { color: themeColors.textPrimary }]} numberOfLines={1} ellipsizeMode="tail">
-              {currentLocation
-                ? `${currentLocation.latitude.toFixed(5)}° N, ${Math.abs(currentLocation.longitude).toFixed(5)}° W • ${currentLocation.address || 'San Francisco, CA'}`
-                : '37.78825° N, 122.43240° W • San Francisco, CA'}
+              {currentLocation && (currentLocation.latitude !== 0 || currentLocation.longitude !== 0)
+                ? `${currentLocation.latitude.toFixed(5)}°, ${currentLocation.longitude.toFixed(5)}° • ${currentLocation.address || 'Live GPS Fix'}`
+                : 'Acquiring live GPS fix... (Tap to refresh)'}
             </Text>
           </View>
 
@@ -1113,7 +1108,7 @@ export default function HomeScreen() {
         {/* LIVE SOS TRACKING BANNER (Shown while SOS & GPS streaming active)    */}
         {/* ==================================================================== */}
         {isEmergencyActive && (
-          <View style={styles.activeSimulationBanner}>
+          <View style={styles.activeDispatchBanner}>
             <View style={styles.activeBannerTop}>
               <View style={styles.activeBannerTitleGroup}>
                 <View style={styles.redPulseDot} />
@@ -1239,10 +1234,10 @@ export default function HomeScreen() {
             accessibilityRole="button"
             accessibilityLabel={
               isEmergencyActive
-                ? 'Simulated Emergency Active. Double tap to stand down.'
+                ? 'Emergency SOS Active. Double tap to end alert.'
                 : 'Emergency SOS Panic Button. Tap to initiate emergency broadcast countdown.'
             }
-            accessibilityHint="Activates simulated emergency SOS broadcast"
+            accessibilityHint="Initiates emergency SOS countdown and dispatch"
           >
             <View style={styles.buttonInnerContent}>
               {isFetchingGps ? (
@@ -1272,7 +1267,7 @@ export default function HomeScreen() {
                 {isFetchingGps
                   ? 'LOCATING'
                   : isEmergencyActive
-                  ? 'SIMULATING'
+                  ? 'STREAMING'
                   : 'TOUCH FOR HELP'}
               </Text>
             </View>
@@ -1288,7 +1283,7 @@ export default function HomeScreen() {
             {isFetchingGps
               ? 'Fetching live GPS location & preparing emergency SMS...'
               : isEmergencyActive
-              ? 'Tap button to stand down simulation • You are safe'
+              ? 'Tap button to end emergency alert • You are safe'
               : 'Tap to initiate 5-second countdown • Sends SMS & logs SOS'}
           </Text>
         </View>
@@ -1336,26 +1331,35 @@ export default function HomeScreen() {
           activeOpacity={0.82}
           onPress={callPolice100}
           style={[
-            styles.call100Button,
+            styles.call112Button,
             {
-              backgroundColor: themeColors.isDark ? '#101D3D' : '#FEF2F2',
+              marginTop: 12,
+              marginBottom: 24,
+              backgroundColor: themeColors.isDark ? '#142042' : '#FEF2F2',
               borderColor: themeColors.emergencyPrimary,
             },
           ]}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Call Police (100)"
-          accessibilityHint="Prompts confirmation before opening the phone dialer for Police emergency 100"
+          accessibilityHint="Opens the native phone dialer pre-filled with Police emergency 100"
         >
-          <View style={styles.call100IconBadge}>
-            <Ionicons name="shield-checkmark" size={18} color={Colors.white} />
+          <View style={styles.call112Left}>
+            <View style={styles.call112IconBadge}>
+              <Ionicons name="shield-checkmark" size={20} color={Colors.white} />
+            </View>
+            <View style={styles.call112TextGroup}>
+              <Text style={[styles.call112Title, { color: themeColors.textPrimary }]}>
+                Call Police (100)
+              </Text>
+              <Text style={[styles.call112Subtitle, { color: themeColors.textSecondary }]}>
+                Direct dial police emergency services
+              </Text>
+            </View>
           </View>
-          <Text
-            style={[styles.call100ButtonText, { color: themeColors.textPrimary }]}
-            numberOfLines={1}
-          >
-            Call Police (100)
-          </Text>
+          <View style={styles.call112DialPill}>
+            <Text style={styles.call112DialPillText}>DIAL 100</Text>
+          </View>
         </TouchableOpacity>
 
         {/* ==================================================================== */}
@@ -1555,30 +1559,6 @@ const styles = StyleSheet.create({
     marginTop: 1,
     letterSpacing: 0.2,
   },
-  demoModeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-  },
-  demoDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#38BDF8',
-    marginRight: 5,
-  },
-  demoModeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#38BDF8',
-    letterSpacing: 0.8,
-  },
-
   // 1b. Backend Connection Status Bar
   backendStatusBar: {
     flexDirection: 'row',
@@ -1731,8 +1711,8 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
 
-  // 3. Active Emergency Simulation Banner
-  activeSimulationBanner: {
+  // 3. Active Emergency Dispatch Banner
+  activeDispatchBanner: {
     width: '100%',
     backgroundColor: 'rgba(220, 38, 38, 0.16)',
     borderWidth: 1.5,

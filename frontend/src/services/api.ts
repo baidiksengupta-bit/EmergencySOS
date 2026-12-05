@@ -572,6 +572,26 @@ export const apiService = {
   },
 
   /**
+   * Sync user personal & medical details to backend: Calls PATCH /api/v1/auth/me
+   */
+  updateUserProfile: async (
+    payload: {
+      full_name?: string;
+      phone_number?: string;
+      blood_group?: string;
+      allergies?: string;
+      medical_notes?: string;
+    },
+    userId?: number
+  ): Promise<AuthUserResponse> => {
+    const response = await apiClient.patch<AuthUserResponse>('/auth/me', payload, {
+      params: userId ? { user_id: userId } : undefined,
+      timeout: 4000,
+    });
+    return response.data;
+  },
+
+  /**
    * Discover nearby Police Stations and Hospitals
    * Calls GET /api/v1/location/nearby-services?lat={lat}&lng={lng}&radius_m={radius_m}
    * If backend is offline or unreachable, falls back to direct OpenStreetMap Overpass API

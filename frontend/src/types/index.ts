@@ -69,6 +69,9 @@ export type AppTheme = 'light_white' | 'midnight_navy';
 
 export interface LocalUserProfile {
   full_name: string;
+  phone_number?: string;
+  blood_group?: string;
+  allergies?: string;
   medical_notes?: string;
   is_completed?: boolean;
 }

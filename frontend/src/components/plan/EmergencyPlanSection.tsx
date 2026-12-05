@@ -217,7 +217,7 @@ export const EmergencyPlanSection: React.FC<EmergencyPlanSectionProps> = ({
             </Text>
             <Text style={[styles.statusStateSubtitle, { color: themeColors.textSecondary }]} numberOfLines={2}>
               {isReady
-                ? 'All essential local setup tasks are complete. Standby mode is ready for emergency simulation.'
+                ? 'All essential safety setup tasks are complete. Ready to dispatch real SMS and live GPS.'
                 : `Complete ${totalCount - completedCount} remaining item${totalCount - completedCount === 1 ? '' : 's'} below to ensure full readiness.`}
             </Text>
           </View>
@@ -348,19 +348,6 @@ export const EmergencyPlanSection: React.FC<EmergencyPlanSectionProps> = ({
       </View>
 
       {/* ==================================================================== */}
-      {/* Short Safety Notice Banner                                           */}
-      {/* ==================================================================== */}
-      <View style={[styles.safetyNoticeCard, { backgroundColor: themeColors.cardNavyBackground, borderColor: themeColors.cardBorder }]}>
-        <Ionicons name="information-circle-outline" size={18} color={Colors.warning} />
-        <View style={styles.safetyNoticeTextGroup}>
-          <Text style={styles.safetyNoticeTitle}>DEMO SAFETY NOTICE</Text>
-          <Text style={[styles.safetyNoticeBody, { color: themeColors.textSecondary }]}>
-            This app is currently a UI demo and does not contact emergency services (National Emergency: 112 / Police: 100) or send live SMS/call alerts.
-          </Text>
-        </View>
-      </View>
-
-      {/* ==================================================================== */}
       {/* Quick Countdown Duration Bottom Sheet / Modal                        */}
       {/* ==================================================================== */}
       <Modal
@@ -377,7 +364,7 @@ export const EmergencyPlanSection: React.FC<EmergencyPlanSectionProps> = ({
                 <View style={{ flex: 1 }}>
                   <Text style={styles.modalTitle}>SOS Countdown Duration</Text>
                   <Text style={styles.modalSubtitle}>
-                    Choose countdown window before emergency demo triggers
+                    Choose countdown window before SOS broadcast triggers
                   </Text>
                 </View>
                 <TouchableOpacity

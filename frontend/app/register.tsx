@@ -76,11 +76,11 @@ export default function RegisterScreen() {
     } else {
       Alert.alert(
         'Registration Failed',
-        result.error || 'Unable to create account. Please check your information or continue in Demo Mode.',
+        result.error || 'Unable to create account. Please check your information or continue offline.',
         [
           { text: 'Review Form', style: 'cancel' },
           {
-            text: 'Continue in Demo Mode',
+            text: 'Continue Offline',
             onPress: async () => {
               await continueInDemoMode();
               router.replace('/(tabs)');
@@ -91,7 +91,7 @@ export default function RegisterScreen() {
     }
   };
 
-  const handleContinueDemo = async () => {
+  const handleContinueOffline = async () => {
     await continueInDemoMode();
     router.replace('/(tabs)');
   };
@@ -264,10 +264,10 @@ export default function RegisterScreen() {
             </View>
 
             <Button
-              title="Continue in Demo Mode (Offline)"
+              title="Continue Offline (Device Only)"
               variant="navy"
               size="md"
-              onPress={handleContinueDemo}
+              onPress={handleContinueOffline}
               icon={<Ionicons name="flash-outline" size={18} color={Colors.white} />}
               style={styles.submitBtn}
             />

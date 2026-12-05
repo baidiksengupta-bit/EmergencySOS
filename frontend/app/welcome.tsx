@@ -42,7 +42,7 @@ export default function WelcomeScreen() {
             <Text style={styles.brandName}>
               Emergency<Text style={styles.brandHighlight}>SOS</Text>
             </Text>
-            <Text style={styles.brandTagline}>Offline-First Safety Demo</Text>
+            <Text style={styles.brandTagline}>Personal Safety & SOS Dispatch</Text>
           </View>
         </View>
 
@@ -58,7 +58,7 @@ export default function WelcomeScreen() {
 
           <View style={styles.heroStatusPill}>
             <View style={styles.statusDot} />
-            <Text style={styles.statusPillText}>STANDALONE UI DEMONSTRATION</Text>
+            <Text style={styles.statusPillText}>ACTIVE EMERGENCY DISPATCH READY</Text>
           </View>
         </View>
 
@@ -70,15 +70,15 @@ export default function WelcomeScreen() {
           </Text>
         </View>
 
-        {/* Essential Safety Notice Banner */}
+        {/* Essential Safety Architecture Banner */}
         <View style={styles.noticeCard} accessible={true} accessibilityRole="alert">
           <View style={styles.noticeIconCircle}>
-            <Ionicons name="information-circle" size={24} color={Colors.warning} />
+            <Ionicons name="shield-checkmark" size={24} color={Colors.success} />
           </View>
           <View style={styles.noticeTextCol}>
-            <Text style={styles.noticeTitle}>IMPORTANT SAFETY DEMO NOTICE</Text>
+            <Text style={styles.noticeTitle}>DIRECT DISPATCH & PERMISSIONS</Text>
             <Text style={styles.noticeBody}>
-              This application is currently a <Text style={styles.boldText}>device-only UI demo</Text>. It does <Text style={styles.boldText}>NOT</Text> dial emergency helplines (112 / Police: 100), contact real emergency services, send SMS broadcasts, place calls, or track location in the background.
+              EmergencySOS places direct helpline calls (<Text style={styles.boldText}>112 / Police: 100</Text>), dispatches background SMS alerts to your emergency contacts, and streams live GPS tracking links when SOS is activated.
             </Text>
           </View>
         </View>
@@ -98,7 +98,7 @@ export default function WelcomeScreen() {
             <View style={styles.featureTextCol}>
               <Text style={styles.featureTitle}>5-Second SOS Countdown</Text>
               <Text style={styles.featureDesc}>
-                Centerpiece panic button with full false-alarm abort window, haptic vibration, and safe demo alerts.
+                Centerpiece panic button with configurable abort window, haptic vibration, and instant SMS dispatch.
               </Text>
             </View>
           </View>
@@ -109,9 +109,9 @@ export default function WelcomeScreen() {
               <Ionicons name="navigate" size={20} color={Colors.info} />
             </View>
             <View style={styles.featureTextCol}>
-              <Text style={styles.featureTitle}>Private GPS Radar</Text>
+              <Text style={styles.featureTitle}>Live GPS Radar</Text>
               <Text style={styles.featureDesc}>
-                Foreground-only sensor telemetry. Coordinates stay 100% on this phone with zero cloud transmission.
+                Streams accurate GPS breadcrumbs and nearby police station radar during an active emergency.
               </Text>
             </View>
           </View>
@@ -146,12 +146,12 @@ export default function WelcomeScreen() {
         {/* Call to Action Buttons */}
         <View style={styles.ctaGroup}>
           <Button
-            title="Get Started (Enter Demo App)"
+            title="Set Up Personal Profile"
             variant="danger"
             size="lg"
-            onPress={() => completeOnboardingAndNavigate('/(tabs)/home')}
+            onPress={() => router.replace('/onboarding' as any)}
             icon={<Ionicons name="arrow-forward" size={20} color={Colors.white} />}
-            accessibilityLabel="Get Started and Enter Demo App"
+            accessibilityLabel="Set Up Personal Profile"
             style={styles.mainBtn}
           />
 

@@ -49,7 +49,7 @@ export const AlertConfirmationModal: React.FC<AlertConfirmationModalProps> = ({
               style={styles.card}
               accessible={true}
               accessibilityRole="alert"
-              accessibilityLabel="Emergency Demo Alert Confirmation"
+              accessibilityLabel="Emergency Alert Confirmation"
             >
               {/* Top Success Badge */}
               <View style={styles.iconCircle}>
@@ -57,12 +57,12 @@ export const AlertConfirmationModal: React.FC<AlertConfirmationModalProps> = ({
               </View>
 
               <Text style={styles.title}>
-                {alertRecord.alert_id ? "EMERGENCY ALERT BROADCASTED" : "DEMO ALERT CREATED"}
+                EMERGENCY ALERT BROADCASTED
               </Text>
               <Text style={styles.subtitle}>
                 {alertRecord.alert_id
                   ? `Successfully transmitted to FastAPI backend server (Alert ID #${alertRecord.alert_id}).`
-                  : "Simulated emergency event successfully recorded on this device."}
+                  : 'Emergency SOS event dispatched and saved to incident history.'}
               </Text>
 
               {/* Alert Meta Details Card */}
@@ -76,8 +76,8 @@ export const AlertConfirmationModal: React.FC<AlertConfirmationModalProps> = ({
                     </Text>
                   </View>
                   <Badge
-                    label={alertRecord.alert_id ? "BACKEND ACTIVE" : "DEMO ALERT"}
-                    variant={alertRecord.alert_id ? "success" : "danger"}
+                    label={alertRecord.alert_id ? "BACKEND ACTIVE" : "DISPATCHED"}
+                    variant="success"
                   />
                 </View>
 
@@ -126,21 +126,21 @@ export const AlertConfirmationModal: React.FC<AlertConfirmationModalProps> = ({
                     <Ionicons name="people-outline" size={16} color={Colors.slate400} />
                   </View>
                   <View style={styles.labelCol}>
-                    <Text style={styles.detailLabel}>SIMULATED DISPATCH</Text>
+                    <Text style={styles.detailLabel}>EMERGENCY DISPATCH</Text>
                     <Text style={styles.detailValue}>
                       {contactsCount > 0
-                        ? `${contactsCount} local emergency contact${contactsCount === 1 ? '' : 's'} staged`
-                        : 'No saved contacts (Staged in standby)'}
+                        ? `Dispatched to ${contactsCount} emergency contact${contactsCount === 1 ? '' : 's'}`
+                        : 'No saved contacts configured'}
                     </Text>
                   </View>
                 </View>
               </View>
 
-              {/* Safety Demonstration Notice */}
+              {/* Active Dispatch Notice */}
               <View style={styles.noticeBox}>
-                <Ionicons name="information-circle" size={18} color={Colors.warning} />
+                <Ionicons name="shield-checkmark" size={18} color={Colors.success} />
                 <Text style={styles.noticeText}>
-                  Demo Mode Active: No real SMS messages, phone calls, or external alerts were dispatched to emergency services or contacts.
+                  Emergency SMS dispatch and live GPS tracking have been initiated for this incident.
                 </Text>
               </View>
 

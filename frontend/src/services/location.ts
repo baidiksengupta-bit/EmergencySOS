@@ -355,8 +355,8 @@ export const locationService = {
     const servicesEnabled = await locationService.isLocationServicesEnabled();
     if (!servicesEnabled) {
       return {
-        latitude: 37.78825,
-        longitude: -122.4324,
+        latitude: 0,
+        longitude: 0,
         accuracy: null,
         address: 'Location Services Disabled on Device',
         status: 'UNAVAILABLE',
@@ -368,8 +368,8 @@ export const locationService = {
     const { granted } = await locationService.requestPermissions();
     if (!granted) {
       return {
-        latitude: 37.78825,
-        longitude: -122.4324,
+        latitude: 0,
+        longitude: 0,
         accuracy: null,
         address: 'GPS Permission Denied by User',
         status: 'LOCATION_DENIED',
@@ -445,10 +445,10 @@ export const locationService = {
       }
 
       return {
-        latitude: 37.78825,
-        longitude: -122.4324,
+        latitude: 0,
+        longitude: 0,
         accuracy: 50,
-        address: 'Coarse Fallback Fix (Hardware Degraded)',
+        address: 'Location Fix Unavailable (Enable GPS)',
         status: 'DEGRADED',
         timestamp: Date.now(),
       };

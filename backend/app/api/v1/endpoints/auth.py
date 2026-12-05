@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_current_user_optional
 from app.core.security import get_password_hash, verify_password, create_access_token
 from app.models.user import User
-from app.schemas.user import UserRegister, UserLogin, UserResponse, Token
+from app.schemas.user import UserRegister, UserLogin, UserUpdate, UserResponse, Token
 
 router = APIRouter()
 
@@ -123,3 +124,67 @@ def login(login_in: UserLogin, db: Session = Depends(get_db)):
 )
 def get_current_user_profile(current_user: User = Depends(get_current_user)):
     return current_user
+
+
+@router.patch(
+    "/me",
+    response_model=UserResponse,
+    summary="Update user emergency profile",
+    description="Updates full name, phone number, blood group, allergies, and medical notes for onboarding and Profile & Settings.",
+)
+@router.put(
+    "/me",
+    response_model=UserResponse,
+    include_in_schema=False,
+)
+def update_user_profile(
+    profile_in: UserUpdate,
+    user_id: Optional[int] = Query(None, description="Fallback user_id when updating device profile"),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+):
+    target_user = current_user
+    if not target_user:
+        resolved_id = user_id or 1
+        target_user = db.query(User).filter(User.id == resolved_id).first()
+        if not target_user and resolved_id == 1:
+            target_user = User(
+                id=1,
+                email="user1@emergencysos.org",
+                phone_number=profile_in.phone_number or "+15550000001",
+                full_name=profile_in.full_name or "Emergency User",
+                hashed_password=get_password_hash("demo-password-123!"),
+                is_active=True,
+            )
+            db.add(target_user)
+            db.commit()
+            db.refresh(target_user)
+        elif not target_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"User with ID {resolved_id} not found.",
+            )
+
+    if profile_in.full_name is not None:
+        target_user.full_name = profile_in.full_name.strip()
+    if profile_in.phone_number is not None:
+        cleaned_phone = profile_in.phone_number.strip()
+        existing_phone_owner = (
+            db.query(User)
+            .filter(User.phone_number == cleaned_phone, User.id != target_user.id)
+            .first()
+        )
+        if not existing_phone_owner and cleaned_phone:
+            target_user.phone_number = cleaned_phone
+    if profile_in.blood_group is not None:
+        target_user.blood_group = profile_in.blood_group.strip()
+    if profile_in.allergies is not None:
+        target_user.allergies = profile_in.allergies.strip()
+    if profile_in.medical_notes is not None:
+        target_user.medical_notes = profile_in.medical_notes.strip()
+    if profile_in.emergency_pin is not None:
+        target_user.emergency_pin = profile_in.emergency_pin.strip()
+
+    db.commit()
+    db.refresh(target_user)
+    return target_user

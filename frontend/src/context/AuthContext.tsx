@@ -155,7 +155,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           errorMsg = err.response.data.detail.map((d: any) => d.msg).join(', ');
         }
       } else if (err.code === 'ECONNABORTED' || err.message?.includes('Network Error')) {
-        errorMsg = 'Backend server unreachable. You can continue in Demo Mode or check your network.';
+        errorMsg = 'Backend server unreachable. You can continue offline or check your network.';
       }
 
       setAuthError(errorMsg);
@@ -227,7 +227,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           errorMsg = err.response.data.detail.map((d: any) => d.msg).join(', ');
         }
       } else if (err.code === 'ECONNABORTED' || err.message?.includes('Network Error')) {
-        errorMsg = 'Backend server unreachable. You can continue in Demo Mode or check your network.';
+        errorMsg = 'Backend server unreachable. You can continue offline or check your network.';
       }
 
       setAuthError(errorMsg);

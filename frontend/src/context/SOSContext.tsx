@@ -133,22 +133,7 @@ const INITIAL_CONTACTS: EmergencyContact[] = [
   },
 ];
 
-const INITIAL_HISTORY: EmergencyHistoryItem[] = [
-  {
-    id: 'HIST-1024',
-    alert_id: 1024,
-    timestamp: new Date(Date.now() - 86400000 * 3).toISOString(),
-    resolved_at: new Date(Date.now() - 86400000 * 3 + 1800000).toISOString(),
-    status: 'RESOLVED',
-    location_address: 'Corner of 4th & Mission St, San Francisco, CA',
-    latitude: 37.7858,
-    longitude: -122.4008,
-    google_maps_url: 'https://www.google.com/maps/search/?api=1&query=37.785800,-122.400800',
-    contacts_notified_count: 3,
-    notes: 'Medical emergency resolved by responders.',
-    duration_minutes: 30,
-  },
-];
+const INITIAL_HISTORY: EmergencyHistoryItem[] = [];
 
 export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeAlert, setActiveAlert] = useState<SOSAlert | null>(null);
@@ -599,10 +584,10 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (locErr) {
         console.warn('Location capture failed, using safe fallback coordinates:', locErr);
         loc = {
-          latitude: 37.78825,
-          longitude: -122.4324,
+          latitude: 0,
+          longitude: 0,
           accuracy: 10,
-          address: 'San Francisco, CA (Default Demo Fix)',
+          address: 'GPS Signal Unavailable',
           status: 'UNAVAILABLE',
           timestamp: Date.now(),
         };
@@ -613,11 +598,11 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const latitude =
         typeof loc?.latitude === 'number' && !isNaN(loc.latitude)
           ? loc.latitude
-          : 37.78825;
+          : 0;
       const longitude =
         typeof loc?.longitude === 'number' && !isNaN(loc.longitude)
           ? loc.longitude
-          : -122.4324;
+          : 0;
       const mapsUrl = locationService.getGoogleMapsUrl(latitude, longitude);
       const locStatus: LocationStatus =
         loc.status === 'ACCURATE' ? 'ACCURATE' : 'DEGRADED';
@@ -654,20 +639,20 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn('Notification provider status:', alertData.delivery_report);
         }
       } catch (networkErr: any) {
-        // 3. Graceful failure / timeout handling: keep local emergency simulation active
+        // 3. Graceful failure / timeout handling: keep local emergency state active
         console.warn(
-          'Backend SOS trigger failed or timed out, preserving local simulation:',
+          'Backend SOS trigger failed or timed out, preserving local emergency alert:',
           networkErr
         );
 
         const localId = Math.floor(1000 + Math.random() * 9000);
         const offlineReport: NotificationDeliveryReport = {
-          provider: 'offline_local_simulation',
+          provider: 'offline_device_fallback',
           delivery_status: 'OFFLINE',
           confirmed_count: 0,
           failed_count: contacts.length,
           recipient_count: contacts.length,
-          details: 'Backend unreachable. Preserving local emergency simulation.',
+          details: 'Backend unreachable. Active emergency alert retained on device.',
           google_maps_url: mapsUrl,
         };
 
@@ -678,12 +663,12 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           latitude,
           longitude,
           accuracy: loc.accuracy || 10,
-          address: loc.address || 'San Francisco, CA (Default Demo Fix)',
+          address: loc.address || 'Location Unavailable',
           location_status: locStatus,
           google_maps_url: mapsUrl,
           message:
             settings?.custom_emergency_message ||
-            'EMERGENCY: SOS panic button triggered (Offline Simulation Mode)',
+            'EMERGENCY: SOS panic button triggered (Offline Device Mode)',
           notification_status: 'OFFLINE',
           contacts_alerted_count: 0,
           delivery_report: offlineReport,
@@ -704,7 +689,7 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 5. Start periodic location telemetry updates
       startPeriodicTelemetry(alertData.id);
 
-      // Add to history log so demo mode never crashes
+      // Add to history log cleanly
       const newHistoryItem: EmergencyHistoryItem = {
         id: `HIST-${alertData.id}`,
         alert_id: alertData.id,
@@ -718,7 +703,7 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         contacts_notified_count: alertData.delivery_report?.confirmed_count || 0,
         notes:
           alertData.notification_status === 'OFFLINE'
-            ? 'Emergency SOS active (Local Simulation - Backend Offline).'
+            ? 'Emergency SOS active (Device Dispatch - Backend Offline).'
             : `Emergency SOS initiated. Alert #${alertData.id}`,
       };
 
@@ -734,8 +719,8 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Step 4: Share Google Maps Location Link
   // ============================================================================
   const shareGoogleMapsLink = async () => {
-    const lat = activeAlert?.latitude || currentLocation?.latitude || 37.78825;
-    const lon = activeAlert?.longitude || currentLocation?.longitude || -122.4324;
+    const lat = activeAlert?.latitude ?? currentLocation?.latitude ?? 0;
+    const lon = activeAlert?.longitude ?? currentLocation?.longitude ?? 0;
     const mapsUrl = activeAlert?.google_maps_url || locationService.getGoogleMapsUrl(lat, lon);
     const addr = activeAlert?.address || currentLocation?.address || 'Current Location';
 
@@ -759,8 +744,8 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    const lat = activeAlert?.latitude || currentLocation?.latitude || 37.78825;
-    const lon = activeAlert?.longitude || currentLocation?.longitude || -122.4324;
+    const lat = activeAlert?.latitude ?? currentLocation?.latitude ?? 0;
+    const lon = activeAlert?.longitude ?? currentLocation?.longitude ?? 0;
     const mapsUrl = activeAlert?.google_maps_url || locationService.getGoogleMapsUrl(lat, lon);
 
     const smsBody = encodeURIComponent(

@@ -85,7 +85,7 @@ const LEAFLET_HTML = `<!DOCTYPE html>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script>
     (function () {
-      var map = L.map("map", { zoomControl: true }).setView([37.78825, -122.4324], 14);
+      var map = L.map("map", { zoomControl: true }).setView([20.0, 0.0], 2);
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution: "&copy; OpenStreetMap"

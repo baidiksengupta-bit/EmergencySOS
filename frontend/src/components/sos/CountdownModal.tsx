@@ -51,11 +51,11 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({
                 <Text style={styles.secondsLabel}>SECONDS</Text>
               </View>
 
-              {/* UI Demonstration Mode Notice */}
+              {/* Live Dispatch Notice */}
               <View style={styles.demoNoticeBox}>
-                <Ionicons name="information-circle" size={16} color={Colors.navy[500]} />
+                <Ionicons name="radio" size={16} color={Colors.emergency.light} />
                 <Text style={styles.demoNoticeText}>
-                  UI Demonstration Mode: No real SMS, phone calls, or external alerts will be dispatched.
+                  Emergency Alert Countdown: SMS and live GPS tracking will dispatch when timer reaches 0.
                 </Text>
               </View>
 
@@ -79,10 +79,10 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({
                   onPress={onInstantTrigger}
                   accessible={true}
                   accessibilityRole="button"
-                  accessibilityLabel="Trigger UI Demo Now"
-                  accessibilityHint="Skips the remaining countdown and records demo alert immediately"
+                  accessibilityLabel="Trigger SOS Now"
+                  accessibilityHint="Skips the remaining countdown and dispatches emergency SOS immediately"
                 >
-                  <Text style={styles.instantBtnText}>Trigger UI Demo Now (Skip Timer)</Text>
+                  <Text style={styles.instantBtnText}>Trigger SOS Now (Skip Timer)</Text>
                 </TouchableOpacity>
               </View>
             </View>

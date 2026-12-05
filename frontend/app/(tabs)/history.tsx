@@ -265,8 +265,7 @@ export default function HistoryScreen() {
         if (selectedFilter === 'TRIGGERED') {
           return (
             normalizedStatus === 'TRIGGERED' ||
-            normalizedStatus.includes('LOCAL') ||
-            normalizedStatus.includes('DEMO')
+            normalizedStatus.includes('LOCAL')
           );
         }
         return normalizedStatus === selectedFilter.toUpperCase();
