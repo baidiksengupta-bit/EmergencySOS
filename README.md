@@ -1,221 +1,51 @@
+cd D:\EmergencySOS; @'
 # 🚨 EmergencySOS
 
-An Emergency SOS **demonstration app** built with **React Native (Expo SDK 58 + TypeScript + Expo Router)** and **FastAPI (Python + SQLAlchemy + SQLite)**.
+**Instant personal safety and emergency response app for Android**, built with **React Native (Expo)** and **FastAPI**.  
+EmergencySOS dispatches silent background SMS alerts with live GPS coordinates, streams continuous location updates, locates nearby police stations, and provides one-tap emergency dialing (**112** & **100**).
 
-It shows the full SOS flow: a panic button with a countdown, GPS location capture, live location breadcrumbs, emergency contacts, and incident history.
-
-> ⚠️ **Demonstration mode — not a real emergency service.**
-> This app does **not** contact emergency services (police, ambulance, fire) and must not be relied on in a real emergency. Alerts are stored in the local database only. Push notifications (FCM) and SMS fallback are not connected to any live delivery service. In a real emergency, call your local emergency number directly.
+[![Latest Release](https://img.shields.io/github/v/release/baidiksengupta-bit/EmergencySOS?color=DC2626&label=Download%20APK)](https://github.com/baidiksengupta-bit/EmergencySOS/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-071732?logo=android)](https://github.com/baidiksengupta-bit/EmergencySOS/releases/latest)
+[![Frontend](https://img.shields.io/badge/Frontend-React%20Native%20%2F%20Expo-071732?logo=expo)](./frontend)
+[![Backend](https://img.shields.io/badge/Backend-FastAPI-071732?logo=fastapi)](./backend)
 
 ---
 
-## 🏗️ Project Architecture
+## 📲 Download & Install
 
-```
+* **Official Download Page:** [emergencysos-website.vercel.app](https://emergencysos-website.vercel.app)
+* **Direct APK Download (v1.1.1):** [EmergencySOS-v1.1.1.apk](https://github.com/baidiksengupta-bit/EmergencySOS/releases/download/v1.1.1/EmergencySOS-v1.1.1.apk)
+
+### Android Installation & Permission Setup
+1. Download **`EmergencySOS-v1.1.1.apk`** on your Android device and tap **Install** (enable *"Install unknown apps"* when prompted).
+2. Complete the **First-Launch Safety Setup** by entering your full name, phone number, optional blood group/medical notes, and primary emergency contact.
+3. **Enable Automatic Background SMS (Android 13+):**
+   * Open phone **Settings** → **Apps** → **EmergencySOS**
+   * Tap the **⋮ (three dots)** in the top-right corner → **Allow restricted settings**
+   * Open **Permissions** → **SMS** → **Allow**
+   * Set **Location** permission to **Allow all the time** for continuous background tracking.
+
+---
+
+## ✨ Key Features
+
+* **Silent Background SOS SMS:** Immediately sends distress SMS messages containing your name, blood group, medical notes, and a live Google Maps link to your saved emergency contacts—even without active mobile data.
+* **Live GPS Tracking & Broadcast Preview:** Streams real-time coordinates while active or minimized and displays your live message payload before dispatch.
+* **One-Tap Emergency Dialing (112 & 100):** Dedicated quick-dial actions on the home screen for National Emergency (**112**) and Police (**100**).
+* **Nearest Police Station Radar:** Interactive map radar highlighting nearby police stations around your current location.
+* **Alert History & Audit Log:** Logs triggered and cancelled SOS events locally and syncs incident records with the FastAPI backend.
+* **Dual Theme Support:** Switch between **Dark Navy** and **Light White** high-contrast interfaces in **Profile & Settings**.
+
+---
+
+## 🗂️ Repository Structure
+
+```text
 EmergencySOS/
-├── .gitignore
-├── README.md
-│
-├── backend/                        # FastAPI backend service
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── deps.py             # Dependency injection (DB session)
-│   │   │   └── v1/
-│   │   │       ├── api.py          # Central API v1 router
-│   │   │       └── endpoints/
-│   │   │           ├── health.py   # Service and DB health check
-│   │   │           ├── auth.py     # Authentication & user profile
-│   │   │           ├── sos.py      # Trigger, query, and cancel/resolve SOS alerts
-│   │   │           ├── contacts.py # Emergency contacts (CRUD)
-│   │   │           └── location.py # GPS breadcrumbs during an active SOS
-│   │   ├── core/
-│   │   │   ├── config.py           # Pydantic settings & environment variables
-│   │   │   ├── database.py         # SQLAlchemy engine, session & base
-│   │   │   └── security.py         # Password hashing & JWT token utilities
-│   │   ├── models/                 # SQLAlchemy ORM models
-│   │   │   ├── base.py             # Timestamp mixin
-│   │   │   ├── user.py
-│   │   │   ├── emergency_contact.py
-│   │   │   ├── alert.py
-│   │   │   └── location_log.py
-│   │   ├── schemas/                # Pydantic schemas
-│   │   ├── services/
-│   │   │   ├── fcm_service.py      # FCM scaffolding (not connected by default)
-│   │   │   ├── location_service.py # Geospatial helpers
-│   │   │   └── sos_service.py      # SOS orchestration (demo mode)
-│   │   └── main.py                 # FastAPI app, CORS & lifespan
-│   ├── tests/
-│   │   ├── conftest.py
-│   │   ├── test_emergency_sos.py
-│   │   └── test_health.py
-│   ├── .env.example
-│   ├── requirements.txt
-│   ├── requirements-dev.txt
-│   └── run.py
-│
-└── frontend/                       # React Native / Expo app
-    ├── app/                        # Expo Router file-based routes
-    │   ├── _layout.tsx
-    │   ├── index.tsx
-    │   ├── welcome.tsx
-    │   ├── login.tsx
-    │   ├── register.tsx
-    │   ├── +not-found.tsx
-    │   └── (tabs)/
-    │       ├── _layout.tsx
-    │       ├── home.tsx            # SOS panic button
-    │       ├── location.tsx        # Live GPS and map
-    │       ├── contacts.tsx        # Emergency contacts
-    │       ├── history.tsx         # Incident history
-    │       └── settings.tsx        # Profile and medical notes
-    ├── assets/
-    │   ├── images/
-    │   └── sounds/
-    │       └── sos-siren.mp3
-    ├── src/
-    │   ├── components/             # common/ and sos/ widgets
-    │   ├── constants/              # Colors.ts, Config.ts
-    │   ├── context/                # AuthContext.tsx, SOSContext.tsx
-    │   ├── services/               # api.ts, location.ts, notifications.ts
-    │   └── types/
-    ├── .env.example
-    ├── app.json
-    ├── babel.config.js
-    ├── package.json
-    └── tsconfig.json
-```
-
----
-
-## 🛠️ Technology Stack
-
-### Mobile frontend
-- **Framework:** React Native with [Expo SDK 58](https://expo.dev)
-- **Language:** TypeScript
-- **Navigation:** [Expo Router](https://docs.expo.dev/router/introduction/) (file-based)
-- **State management:** React Context (`AuthContext`, `SOSContext`)
-- **Location:** `expo-location`
-- **Maps:** `react-native-maps`
-- **Audio:** `expo-audio`
-- **Networking:** `axios`
-
-### Backend
-- **Framework:** [FastAPI](https://fastapi.tiangolo.com)
-- **Language:** Python 3.10+
-- **Database / ORM:** [SQLAlchemy 2.0](https://www.sqlalchemy.org) with SQLite
-- **Validation:** [Pydantic v2](https://docs.pydantic.dev) and `pydantic-settings`
-- **Server:** [Uvicorn](https://www.uvicorn.org)
-- **Push notifications:** `firebase-admin` (scaffolding only; not connected by default)
-
----
-
-## 🚀 Getting Started
-
-The frontend and backend run independently. Start the backend first.
-
-### Part 1: Backend
-
-```bash
-cd backend
-```
-
-Create and activate a virtual environment:
-
-- **Windows (PowerShell):**
-  ```powershell
-  python -m venv .venv
-  .\.venv\Scripts\Activate.ps1
-  ```
-- **macOS / Linux:**
-  ```bash
-  python3 -m venv .venv
-  source .venv/bin/activate
-  ```
-
-Install dependencies (add `requirements-dev.txt` for tests):
-
-```bash
-pip install -r requirements.txt
-pip install -r requirements-dev.txt   # optional
-```
-
-Create your environment file:
-
-- **Windows (PowerShell):** `Copy-Item .env.example .env`
-- **macOS / Linux:** `cp .env.example .env`
-
-Run the server:
-
-```powershell
-.\.venv\Scripts\python.exe run.py
-# or
-python run.py
-# or
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Verify it is running:
-- Swagger docs: <http://localhost:8000/docs>
-- ReDoc: <http://localhost:8000/redoc>
-- Health check: <http://localhost:8000/api/v1/health>
-
-Run the tests:
-
-```bash
-pytest
-```
-
-### Part 2: Frontend
-
-In a new terminal:
-
-```bash
-cd frontend
-npm install
-```
-
-Create your environment file:
-
-- **Windows (PowerShell):** `Copy-Item .env.example .env`
-- **macOS / Linux:** `cp .env.example .env`
-
-> 💡 **Set the API URL for your device.** `localhost` on a phone refers to the phone itself, so set `EXPO_PUBLIC_API_BASE_URL` in `frontend/.env` to match where you run the app:
-> - Physical phone (Expo Go): your computer's Wi-Fi IP, e.g. `http://192.168.1.100:8000/api/v1`
-> - Android emulator: `http://10.0.2.2:8000/api/v1`
-> - iOS simulator / web: `http://localhost:8000/api/v1`
-
-Start Expo:
-
-```bash
-npx expo start --clear
-```
-
-Then press `w` (web), `a` (Android), or `i` (iOS), or scan the QR code with Expo Go. Your Expo Go app must support SDK 58.
-
----
-
-## 📡 API Endpoints
-
-All endpoints are prefixed with `/api/v1`. Interactive docs are at <http://localhost:8000/docs>, which is the source of truth if this table ever drifts from the code.
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/health` | Service status and SQLite connectivity check |
-| `GET` | `/contacts/` | List the user's emergency contacts |
-| `POST` | `/contacts/` | Add an emergency contact (with primary toggle) |
-| `DELETE` | `/contacts/{contact_id}` | Remove an emergency contact |
-| `POST` | `/sos/trigger` | Create an SOS alert with GPS coordinates (demo mode) |
-| `GET` | `/sos/active` | Fetch the user's current active alert |
-| `GET` | `/sos/history` | Incident history, with optional status filter |
-| `PATCH` | `/sos/{alert_id}/cancel` | Cancel or resolve an alert |
-| `POST` | `/location/breadcrumb` | Save a GPS breadcrumb during an active alert |
-| `GET` | `/location/alert/{alert_id}/breadcrumbs` | Fetch recorded breadcrumbs for an alert |
-
----
-
-## 🛡️ Roadmap
-
-These are **not implemented yet**:
+├── frontend/          # React Native (Expo) Android application
+├── backend/           # FastAPI REST API & incident/profile sync service
+├── website/           # Static dark-navy & crimson APK landing page (hosted on Vercel)
+└── README.md
 
 1. **Backend authentication:** JWT or OTP verification for mobile users.
 2. **Live map tracking:** polyline rendering of breadcrumbs on the map screen.
