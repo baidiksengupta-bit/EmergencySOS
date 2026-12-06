@@ -7,6 +7,10 @@
     "icon": "./assets/images/icon.png",
     "scheme": "emergencysos",
     "userInterfaceStyle": "automatic",
+    "updates": {
+      "enabled": false,
+      "checkAutomatically": "NEVER"
+    },
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
