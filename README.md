@@ -14,10 +14,10 @@ EmergencySOS dispatches silent background SMS alerts with live GPS coordinates, 
 ## 📲 Download & Install
 
 * **Official Download Page:** [emergencysos-website.vercel.app](https://emergencysos-website.vercel.app)
-* **Direct APK Download (v1.1.1):** [EmergencySOS-v1.1.1.apk](https://github.com/baidiksengupta-bit/EmergencySOS/releases/download/v1.1.1/EmergencySOS-v1.1.1.apk)
+* **Direct APK Download (v1.1.2):** [EmergencySOS-v1.1.2.apk](https://github.com/baidiksengupta-bit/EmergencySOS/releases/download/v1.1.2/EmergencySOS-v1.1.2.apk)
 
 ### Android Installation & Permission Setup
-1. Download **`EmergencySOS-v1.1.1.apk`** on your Android device and tap **Install** (enable *"Install unknown apps"* when prompted).
+1. Download **`EmergencySOS-v1.1.2.apk`** on your Android device and tap **Install** (enable *"Install unknown apps"* when prompted).
 2. Complete the **First-Launch Safety Setup** by entering your full name, phone number, optional blood group/medical notes, and primary emergency contact.
 3. **Enable Automatic Background SMS (Android 13+):**
    * Open phone **Settings** → **Apps** → **EmergencySOS**
