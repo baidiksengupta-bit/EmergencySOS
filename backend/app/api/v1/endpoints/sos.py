@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user_optional
+from app.api.v1.endpoints.auth import get_or_create_device_user
 from app.core.security import get_password_hash
 from app.models.alert import SOSAlert, AlertStatus
 from app.models.emergency_contact import EmergencyContact
@@ -81,8 +82,12 @@ async def _create_sos_alert_impl(
             detail="device_id is required to create and isolate emergency alerts.",
         )
 
-    target_user_id = current_user.id if current_user else (alert_in.user_id or 1)
-    user = _ensure_user_record(db, target_user_id)
+    if clean_device_id:
+        user = get_or_create_device_user(db=db, device_id=clean_device_id)
+        target_user_id = current_user.id if current_user else user.id
+    else:
+        target_user_id = current_user.id if current_user else (alert_in.user_id or 1)
+        user = _ensure_user_record(db, target_user_id)
 
     google_maps_url = alert_in.google_maps_url or (
         f"https://www.google.com/maps/search/?api=1&query={alert_in.latitude},{alert_in.longitude}"
@@ -119,7 +124,11 @@ async def _create_sos_alert_impl(
     if is_pre_cancelled:
         return AlertResponse.model_validate(alert)
 
-    contacts = db.query(EmergencyContact).filter(EmergencyContact.user_id == target_user_id).all()
+    contacts_query = db.query(EmergencyContact)
+    if clean_device_id:
+        contacts = contacts_query.filter(EmergencyContact.device_id == clean_device_id).all()
+    else:
+        contacts = contacts_query.filter(EmergencyContact.user_id == target_user_id).all()
     push_tokens = [user.fcm_token] if user.fcm_token else []
 
     delivery_data = await fcm_service.send_sos_alert(

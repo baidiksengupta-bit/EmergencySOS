@@ -91,9 +91,11 @@ export interface ContactCreatePayload {
   email?: string;
   is_primary?: boolean;
   user_id?: number;
+  device_id?: string;
 }
 
 export interface ContactUpdatePayload {
+  device_id?: string;
   name?: string;
   phone_number?: string;
   relationship_label?: string;
@@ -490,13 +492,16 @@ export const apiService = {
 
   // Emergency Contacts operations
   /**
-   * List emergency contacts: Calls GET /api/v1/contacts/
-   * Query params: user_id (optional)
-   * Returns List[ContactResponse] (EmergencyContact[])
+   * List emergency contacts strictly isolated by device_id:
+   * Calls GET /api/v1/contacts/?device_id=<id>
    */
-  getContacts: async (userId?: number): Promise<EmergencyContact[]> => {
+  getContacts: async (userId?: number, deviceId?: string): Promise<EmergencyContact[]> => {
+    const resolvedDeviceId = deviceId || (await getDeviceId());
     const response = await apiClient.get<EmergencyContact[]>('/contacts/', {
-      params: userId ? { user_id: userId } : undefined,
+      params: {
+        device_id: resolvedDeviceId,
+        ...(userId ? { user_id: userId } : {}),
+      },
     });
     return response.data;
   },
@@ -510,43 +515,52 @@ export const apiService = {
   },
 
   /**
-   * Add emergency contact: Calls POST /api/v1/contacts/
-   * Request body matches backend ContactCreate schema
-   * Returns ContactResponse (EmergencyContact)
+   * Add emergency contact scoped to device_id: Calls POST /api/v1/contacts/
    */
   createContact: async (contact: ContactCreatePayload): Promise<EmergencyContact> => {
+    const resolvedDeviceId = contact.device_id || (await getDeviceId());
     const response = await apiClient.post<EmergencyContact>('/contacts/', {
       relationship_label: 'Family',
       is_primary: false,
       ...contact,
+      device_id: resolvedDeviceId,
     });
     return response.data;
   },
 
   /**
-   * Update emergency contact: Calls PATCH /api/v1/contacts/{contact_id}
-   * Request body matches backend ContactUpdate schema
-   * Returns ContactResponse (EmergencyContact)
+   * Update emergency contact scoped to device_id: Calls PUT /api/v1/contacts/{contact_id}
    */
   updateContact: async (
     contactId: number,
     contact: ContactUpdatePayload
   ): Promise<EmergencyContact> => {
-    const response = await apiClient.patch<EmergencyContact>(
+    const resolvedDeviceId = contact.device_id || (await getDeviceId());
+    const response = await apiClient.put<EmergencyContact>(
       `/contacts/${contactId}`,
-      contact
+      { ...contact, device_id: resolvedDeviceId },
+      { params: { device_id: resolvedDeviceId } }
     );
     return response.data;
   },
 
   /**
-   * Remove emergency contact: Calls DELETE /api/v1/contacts/{contact_id}
-   * Returns deletion message
+   * Permanently remove emergency contact matching id and device_id:
+   * Calls DELETE /api/v1/contacts/{contact_id}?device_id=<id>
    */
-  deleteContact: async (contactId: number): Promise<{ message: string; id: number }> => {
-    const response = await apiClient.delete<{ message: string; id: number }>(
-      `/contacts/${contactId}`
-    );
+  deleteContact: async (
+    contactId: number,
+    deviceId?: string
+  ): Promise<{ status?: string; message: string; id: number; deleted_count?: number }> => {
+    const resolvedDeviceId = deviceId || (await getDeviceId());
+    const response = await apiClient.delete<{
+      status?: string;
+      message: string;
+      id: number;
+      deleted_count?: number;
+    }>(`/contacts/${contactId}`, {
+      params: { device_id: resolvedDeviceId },
+    });
     return response.data;
   },
 
@@ -621,7 +635,56 @@ export const apiService = {
   },
 
   /**
-   * Sync user personal & medical details to backend: Calls PATCH /api/v1/auth/me
+   * Fetch isolated device profile strictly by device_id: GET /api/v1/profile?device_id=<id>
+   * Returns null if this device has not saved a profile yet.
+   */
+  getProfile: async (deviceId?: string): Promise<AuthUserResponse | null> => {
+    try {
+      const resolvedDeviceId = deviceId || (await getDeviceId());
+      const response = await apiClient.get<AuthUserResponse>('/profile', {
+        params: { device_id: resolvedDeviceId },
+        timeout: 4000,
+      });
+      return response.data;
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        return null;
+      }
+      throw err;
+    }
+  },
+
+  /**
+   * Upsert isolated device profile strictly by device_id: PUT /api/v1/profile
+   */
+  saveProfile: async (
+    payload: {
+      full_name?: string;
+      phone_number?: string;
+      blood_group?: string;
+      allergies?: string;
+      medical_notes?: string;
+      emergency_pin?: string;
+    },
+    deviceId?: string
+  ): Promise<AuthUserResponse> => {
+    const resolvedDeviceId = deviceId || (await getDeviceId());
+    const response = await apiClient.put<AuthUserResponse>(
+      '/profile',
+      {
+        ...payload,
+        device_id: resolvedDeviceId,
+      },
+      {
+        params: { device_id: resolvedDeviceId },
+        timeout: 4000,
+      }
+    );
+    return response.data;
+  },
+
+  /**
+   * Sync user personal & medical details to backend scoped strictly by device_id (or auth token)
    */
   updateUserProfile: async (
     payload: {
@@ -631,12 +694,21 @@ export const apiService = {
       allergies?: string;
       medical_notes?: string;
     },
-    userId?: number
+    _userId?: number,
+    deviceId?: string
   ): Promise<AuthUserResponse> => {
-    const response = await apiClient.patch<AuthUserResponse>('/auth/me', payload, {
-      params: userId ? { user_id: userId } : undefined,
-      timeout: 4000,
-    });
+    const resolvedDeviceId = deviceId || (await getDeviceId());
+    const response = await apiClient.patch<AuthUserResponse>(
+      '/auth/me',
+      {
+        ...payload,
+        device_id: resolvedDeviceId,
+      },
+      {
+        params: { device_id: resolvedDeviceId },
+        timeout: 4000,
+      }
+    );
     return response.data;
   },
 

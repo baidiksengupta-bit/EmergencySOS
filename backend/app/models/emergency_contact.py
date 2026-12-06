@@ -14,6 +14,7 @@ class EmergencyContact(Base, TimestampMixin):
         nullable=False,
         index=True,
     )
+    device_id = Column(String(128), nullable=True, index=True)
     name = Column(String(120), nullable=False)
     phone_number = Column(String(25), nullable=False)
     relationship_label = Column(String(50), nullable=False, default="Family")

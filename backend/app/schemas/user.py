@@ -23,8 +23,9 @@ class UserLogin(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    device_id: Optional[str] = Field(None, max_length=128)
     full_name: Optional[str] = Field(None, min_length=2, max_length=120)
-    phone_number: Optional[str] = Field(None, min_length=7, max_length=25)
+    phone_number: Optional[str] = Field(None, min_length=3, max_length=25)
     email: Optional[EmailStr] = None
     blood_group: Optional[str] = None
     allergies: Optional[str] = None
@@ -33,8 +34,26 @@ class UserUpdate(BaseModel):
     fcm_token: Optional[str] = None
 
 
-class UserResponse(UserBase):
+class DeviceProfileUpsert(BaseModel):
+    device_id: Optional[str] = Field(None, max_length=128)
+    full_name: Optional[str] = Field(None, max_length=120)
+    phone_number: Optional[str] = Field(None, max_length=25)
+    email: Optional[str] = Field(None, max_length=120)
+    blood_group: Optional[str] = Field(None, max_length=10)
+    allergies: Optional[str] = Field(None, max_length=500)
+    medical_notes: Optional[str] = Field(None, max_length=1000)
+    emergency_pin: Optional[str] = Field(None, max_length=10)
+
+
+class UserResponse(BaseModel):
     id: int
+    device_id: Optional[str] = None
+    full_name: str
+    phone_number: str
+    email: str
+    blood_group: Optional[str] = None
+    allergies: Optional[str] = None
+    medical_notes: Optional[str] = None
     is_active: bool
     emergency_pin: Optional[str] = None
     fcm_token: Optional[str] = None

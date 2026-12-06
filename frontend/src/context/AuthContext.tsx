@@ -40,12 +40,12 @@ interface AuthContextType {
 const STORAGE_KEY = '@emergency_sos_user_session';
 const TOKEN_KEY = '@emergency_sos_auth_token';
 
-const DEMO_USER: UserProfile = {
-  id: 1,
-  full_name: 'User',
+const EMPTY_LOCAL_USER: UserProfile = {
+  id: 0,
+  full_name: '',
   phone_number: '',
-  email: 'user@emergencysos.org',
-  blood_group: 'O+',
+  email: '',
+  blood_group: undefined,
   allergies: '',
   medical_notes: '',
   emergency_pin: '1234',
@@ -80,22 +80,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else if (storedUser) {
           const parsedUser = JSON.parse(storedUser);
           if (parsedUser?.full_name?.trim().toLowerCase() === 'alex morgan') {
-            setUser(DEMO_USER);
-            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(DEMO_USER));
+            setUser(null);
+            await AsyncStorage.removeItem(STORAGE_KEY);
           } else {
             setUser(parsedUser);
           }
-          setIsDemoMode(true);
+          setIsDemoMode(false);
         } else {
-          // Pre-populate with demo user so initial testing is instantaneous
-          setUser(DEMO_USER);
-          setIsDemoMode(true);
-          await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(DEMO_USER));
+          // Fresh install starts completely empty until user completes onboarding
+          setUser(null);
+          setIsDemoMode(false);
         }
       } catch (err) {
-        console.warn('Failed to load session, defaulting to demo user', err);
-        setUser(DEMO_USER);
-        setIsDemoMode(true);
+        console.warn('Failed to load session, starting empty:', err);
+        setUser(null);
+        setIsDemoMode(false);
       } finally {
         setIsLoading(false);
       }
@@ -241,11 +240,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     setAuthError(null);
     try {
-      setUser(DEMO_USER);
+      setUser(EMPTY_LOCAL_USER);
       setToken(null);
       setAuthToken(null);
-      setIsDemoMode(true);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(DEMO_USER));
+      setIsDemoMode(false);
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(EMPTY_LOCAL_USER));
       await AsyncStorage.removeItem(TOKEN_KEY);
     } finally {
       setIsLoading(false);
@@ -267,8 +266,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateProfile = async (updated: Partial<UserProfile>): Promise<void> => {
-    if (!user) return;
-    const merged = { ...user, ...updated };
+    const baseUser = user || EMPTY_LOCAL_USER;
+    const merged = { ...baseUser, ...updated };
     setUser(merged);
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
   };

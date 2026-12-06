@@ -16,9 +16,11 @@ class ContactBase(BaseModel):
 
 class ContactCreate(ContactBase):
     user_id: Optional[int] = Field(None, description="Optional explicit user_id if not extracted from auth token")
+    device_id: Optional[str] = Field(None, max_length=128, description="Unique device UUID v4")
 
 
 class ContactUpdate(BaseModel):
+    device_id: Optional[str] = Field(None, max_length=128)
     name: Optional[str] = Field(None, min_length=1, max_length=120)
     phone_number: Optional[str] = Field(None, min_length=3, max_length=25)
     relationship_label: Optional[str] = Field(None, max_length=50)
@@ -32,7 +34,15 @@ class ContactUpdate(BaseModel):
 class ContactResponse(ContactBase):
     id: int
     user_id: int
+    device_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ContactDeleteResponse(BaseModel):
+    status: str = "deleted"
+    message: str
+    id: int
+    deleted_count: int = 1

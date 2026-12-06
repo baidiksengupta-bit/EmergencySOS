@@ -64,21 +64,31 @@ Base = declarative_base()
 def run_startup_migrations(target_engine=engine) -> None:
     """
     Apply lightweight, idempotent schema migrations so existing SQLite and
-    Neon PostgreSQL databases safely gain new nullable columns on startup.
+    Neon PostgreSQL databases safely gain device_id columns and indexes on startup.
     """
+    migrations = [
+        ("sos_alerts", "ix_sos_alerts_device_id", False),
+        ("emergency_contacts", "ix_emergency_contacts_device_id", False),
+        ("users", "ix_users_device_id", True),
+    ]
+
     with target_engine.begin() as conn:
         inspector = inspect(conn)
-        if not inspector.has_table("sos_alerts"):
-            return
+        for table_name, index_name, is_unique in migrations:
+            if not inspector.has_table(table_name):
+                continue
 
-        existing_columns = {col["name"] for col in inspector.get_columns("sos_alerts")}
-        if target_engine.dialect.name == "postgresql":
-            conn.execute(text("ALTER TABLE sos_alerts ADD COLUMN IF NOT EXISTS device_id VARCHAR(128);"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sos_alerts_device_id ON sos_alerts (device_id);"))
-        else:
-            if "device_id" not in existing_columns:
-                conn.execute(text("ALTER TABLE sos_alerts ADD COLUMN device_id VARCHAR(128);"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sos_alerts_device_id ON sos_alerts (device_id);"))
+            existing_columns = {col["name"] for col in inspector.get_columns(table_name)}
+            if target_engine.dialect.name == "postgresql":
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS device_id VARCHAR(128);"))
+            else:
+                if "device_id" not in existing_columns:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN device_id VARCHAR(128);"))
+
+            unique_kw = "UNIQUE " if is_unique else ""
+            conn.execute(
+                text(f"CREATE {unique_kw}INDEX IF NOT EXISTS {index_name} ON {table_name} (device_id);")
+            )
 
 
 def get_db():

@@ -5,6 +5,8 @@ from app.core.config import settings
 from app.core.database import Base, engine, run_startup_migrations
 import app.models  # Ensure all SQLAlchemy models are registered
 from app.api.v1.api import api_router
+from app.api.v1.endpoints.auth import profile_router
+from app.api.v1.endpoints.contacts import device_contacts_router
 from app.api.v1.endpoints.live_tracking import live_router, track_router
 from app.api.v1.endpoints.sos import alerts_router
 
@@ -41,6 +43,8 @@ app.add_middleware(
 
 # Register API routers
 app.include_router(api_router, prefix=settings.API_V1_STR)
+app.include_router(profile_router, prefix="/profile", tags=["Device Profile"], include_in_schema=False)
+app.include_router(device_contacts_router, prefix="/contacts", tags=["Emergency Contacts"], include_in_schema=False)
 app.include_router(alerts_router, prefix="/alerts", tags=["Emergency Alerts"], include_in_schema=False)
 app.include_router(live_router, prefix="/sos", tags=["Live Tracking"], include_in_schema=False)
 app.include_router(track_router, tags=["Live Tracking"])

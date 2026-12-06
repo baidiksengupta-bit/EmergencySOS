@@ -170,10 +170,10 @@ const ContactCard = React.memo(
 export default function ContactsScreen() {
   const { contacts, profile, addContact, updateContact, deleteContact, themeColors } = useSOS();
   const { user, isAuthenticated } = useAuth();
-  const resolvedDisplayName = useMemo(
-    () => getResolvedUserName(profile, user),
-    [profile, user]
-  );
+  const resolvedDisplayName = useMemo(() => {
+    const resolved = getResolvedUserName(profile, user);
+    return resolved && resolved !== 'User' ? resolved : 'My Device';
+  }, [profile, user]);
 
   const [modalVisible, setModalVisible] = useState(false);
   const [editingContact, setEditingContact] = useState<EmergencyContact | null>(null);
@@ -221,41 +221,64 @@ export default function ContactsScreen() {
   };
 
   /**
-   * Load backend contacts and synchronize any local un-synced contacts to the backend
+   * Load contacts strictly scoped by device_id, flush any pending offline deletions,
+   * and sync unsynced local contacts to the backend.
    */
   const syncLocalContactsToBackend = async (showLoading = false) => {
     if (showLoading) setIsLoading(true);
     try {
-      const targetUserId = user?.id;
-      // If user is neither authenticated nor has a valid user ID, stay in safe local/offline mode
-      if (!isAuthenticated && !targetUserId) {
-        setBackendStatus('offline');
-        setBackendContacts(null);
-        return;
-      }
+      const targetUserId = user?.id && user.id > 0 ? user.id : undefined;
 
-      // Load IDs of contacts that were deleted locally so we never resurrect them
-      let deletedIds = new Set<number>();
+      // 1. Load & flush pending offline deletions (@emergencysos_deleted_contact_ids)
+      const pendingDeleteIds = new Set<number>();
       try {
         const rawDeleted = await AsyncStorage.getItem(STORAGE_DELETED_CONTACTS);
         if (rawDeleted) {
           const parsed: number[] = JSON.parse(rawDeleted);
           if (Array.isArray(parsed)) {
-            deletedIds = new Set(parsed);
+            for (const id of parsed) {
+              if (typeof id === 'number') pendingDeleteIds.add(id);
+            }
           }
         }
       } catch {}
 
+      if (pendingDeleteIds.size > 0) {
+        const remainingPending = new Set<number>(pendingDeleteIds);
+        for (const deletedId of Array.from(pendingDeleteIds)) {
+          if (isLocalContactId(deletedId)) {
+            remainingPending.delete(deletedId);
+            continue;
+          }
+          try {
+            await apiService.deleteContact(deletedId);
+            remainingPending.delete(deletedId);
+          } catch (delErr: any) {
+            if (delErr?.response?.status === 404) {
+              remainingPending.delete(deletedId);
+            }
+          }
+        }
+        try {
+          await AsyncStorage.setItem(
+            STORAGE_DELETED_CONTACTS,
+            JSON.stringify(Array.from(remainingPending))
+          );
+        } catch {}
+        pendingDeleteIds.clear();
+        for (const id of remainingPending) pendingDeleteIds.add(id);
+      }
+
+      // 2. Fetch ONLY GET /contacts?device_id=<deviceId>
       const data = await apiService.getContacts(targetUserId);
 
       if (Array.isArray(data)) {
-        // Filter out any contacts that have been marked deleted
-        const activeBackendContacts = data.filter((c) => !deletedIds.has(c.id));
+        const activeBackendContacts = data.filter((c) => !pendingDeleteIds.has(c.id));
         setBackendContacts(activeBackendContacts);
         setBackendStatus('connected');
         setLastHttpError(null);
 
-        // Sync local contacts to backend upon login or connection retry
+        // 3. Push any local un-synced contacts to backend with device_id
         const existingPhones = new Set(
           activeBackendContacts.map((c) => c.phone_number.replace(/\D/g, ''))
         );
@@ -264,7 +287,7 @@ export default function ContactsScreen() {
         );
 
         const unsynced = contacts.filter((local) => {
-          if (deletedIds.has(local.id)) return false;
+          if (pendingDeleteIds.has(local.id)) return false;
           const cleanPhone = local.phone_number.replace(/\D/g, '');
           const cleanName = local.name.toLowerCase().trim();
           return !existingPhones.has(cleanPhone) && !existingNames.has(cleanName);
@@ -286,10 +309,9 @@ export default function ContactsScreen() {
               setLastHttpError(errStr);
             }
           }
-          // Refresh backend contacts after pushing local entries
           const refreshed = await apiService.getContacts(targetUserId);
           if (Array.isArray(refreshed)) {
-            setBackendContacts(refreshed.filter((c) => !deletedIds.has(c.id)));
+            setBackendContacts(refreshed.filter((c) => !pendingDeleteIds.has(c.id)));
           }
         }
       }
@@ -430,23 +452,21 @@ export default function ContactsScreen() {
             : `${contactName} has been updated on this device.`
         );
       } else {
-        // Create new contact via POST /api/v1/contacts/ if authenticated/connected
+        // Create new contact scoped to device_id via POST /api/v1/contacts/
         let createdBackendContact: EmergencyContact | null = null;
-        if (isAuthenticated || targetUserId) {
-          try {
-            createdBackendContact = await apiService.createContact({
-              ...(targetUserId ? { user_id: targetUserId } : {}),
-              name: contactName,
-              phone_number: phone.trim(),
-              relationship_label: relationship,
-              is_primary: isPrimary,
-            });
-            setLastHttpError(null);
-          } catch (apiErr: any) {
-            const errStr = formatHttpError(apiErr);
-            console.warn('Backend createContact failed, saving locally:', errStr);
-            setLastHttpError(errStr);
-          }
+        try {
+          createdBackendContact = await apiService.createContact({
+            ...(targetUserId && targetUserId > 0 ? { user_id: targetUserId } : {}),
+            name: contactName,
+            phone_number: phone.trim(),
+            relationship_label: relationship,
+            is_primary: isPrimary,
+          });
+          setLastHttpError(null);
+        } catch (apiErr: any) {
+          const errStr = formatHttpError(apiErr);
+          console.warn('Backend createContact failed, saving locally:', errStr);
+          setLastHttpError(errStr);
         }
 
         // Always persist locally in device storage via SOSContext
@@ -463,15 +483,13 @@ export default function ContactsScreen() {
         Alert.alert(
           'Contact Added',
           createdBackendContact
-            ? `${contactName} has been saved to the backend database.`
+            ? `${contactName} has been saved to your device & backend.`
             : `${contactName} has been saved locally on this device (offline mode).`
         );
       }
 
       setModalVisible(false);
-      if (isAuthenticated || targetUserId) {
-        syncLocalContactsToBackend(false);
-      }
+      syncLocalContactsToBackend(false);
     } catch (e: any) {
       const errStr = formatHttpError(e);
       setFormError(errStr);
@@ -493,29 +511,44 @@ export default function ContactsScreen() {
             const isLocalOnly = isLocalContactId(contact.id) || contact.synced === false;
             let deletedOnBackend = false;
 
-            // Only attempt backend deletion if this is a real backend ID, NOT a local timestamp
-            if (!isLocalOnly && isBackendConnected) {
+            // 1. Immediately remove from React state + AsyncStorage & record tombstone
+            setBackendContacts((prev) => (prev ? prev.filter((c) => c.id !== contact.id) : []));
+            await deleteContact(contact.id);
+
+            // 2. Delete permanently from FastAPI backend scoped by device_id
+            if (!isLocalOnly) {
               try {
                 await apiService.deleteContact(contact.id);
                 deletedOnBackend = true;
                 setLastHttpError(null);
+                // Clear tombstone once backend confirms deletion
+                try {
+                  const rawDeleted = await AsyncStorage.getItem(STORAGE_DELETED_CONTACTS);
+                  if (rawDeleted) {
+                    const parsed: number[] = JSON.parse(rawDeleted);
+                    if (Array.isArray(parsed)) {
+                      await AsyncStorage.setItem(
+                        STORAGE_DELETED_CONTACTS,
+                        JSON.stringify(parsed.filter((id) => id !== contact.id))
+                      );
+                    }
+                  }
+                } catch {}
               } catch (err: any) {
-                const errStr = formatHttpError(err);
-                console.warn('Backend delete offline or error:', errStr);
-                setLastHttpError(errStr);
+                if (err?.response?.status === 404) {
+                  deletedOnBackend = true;
+                } else {
+                  const errStr = formatHttpError(err);
+                  console.warn('Backend delete offline or error (tombstone retained):', errStr);
+                  setLastHttpError(errStr);
+                }
               }
             }
-
-            // 1. Immediately remove from local backendContacts state cache (optimistic local delete)
-            setBackendContacts((prev) => (prev ? prev.filter((c) => c.id !== contact.id) : []));
-
-            // 2. Always remove from local device storage (AsyncStorage + SOSContext state)
-            await deleteContact(contact.id);
 
             Alert.alert(
               'Contact Removed',
               deletedOnBackend
-                ? `${contact.name} was removed from the backend database.`
+                ? `${contact.name} was permanently removed.`
                 : `${contact.name} was removed from this device.`
             );
           },

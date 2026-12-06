@@ -8,6 +8,7 @@ class User(Base, TimestampMixin):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(String(128), unique=True, nullable=True, index=True)
     full_name = Column(String(120), nullable=False)
     phone_number = Column(String(25), unique=True, index=True, nullable=False)
     email = Column(String(120), unique=True, index=True, nullable=False)

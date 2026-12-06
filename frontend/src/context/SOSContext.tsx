@@ -97,43 +97,7 @@ const DEFAULT_SETTINGS: LocalAppSettings = {
     '🚨 EMERGENCY SOS: I need urgent assistance! My coordinates and health profile are attached.',
 };
 
-const INITIAL_CONTACTS: EmergencyContact[] = [
-  {
-    id: 1,
-    name: 'Sarah Morgan',
-    phone_number: '+1 (555) 234-5678',
-    relationship_label: 'Spouse',
-    is_primary: true,
-    email: 'sarah.m@example.com',
-    avatar_color: '#034078',
-  },
-  {
-    id: 2,
-    name: 'Dr. Robert Chen',
-    phone_number: '+1 (555) 987-6543',
-    relationship_label: 'Physician',
-    is_primary: false,
-    email: 'dr.chen@cityclinic.org',
-    avatar_color: '#0D3B66',
-  },
-  {
-    id: 3,
-    name: 'Michael Davis',
-    phone_number: '+1 (555) 345-6789',
-    relationship_label: 'Brother',
-    is_primary: false,
-    email: 'michael.davis@example.com',
-    avatar_color: '#1282A2',
-  },
-  {
-    id: 4,
-    name: 'National Emergency Helpline',
-    phone_number: '112',
-    relationship_label: 'Police: 100 / Emergency: 112',
-    is_primary: false,
-    avatar_color: '#DC2626',
-  },
-];
+const INITIAL_CONTACTS: EmergencyContact[] = [];
 
 const INITIAL_HISTORY: EmergencyHistoryItem[] = [];
 

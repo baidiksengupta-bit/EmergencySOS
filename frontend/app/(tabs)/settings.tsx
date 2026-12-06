@@ -12,6 +12,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../src/constants/Colors';
@@ -28,6 +29,12 @@ import { getResolvedUserName, getSafeAvatarInitials } from '../../src/utils/user
 import { CountdownDuration, AppTheme } from '../../src/types';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { UpdateModal } from '../../components/UpdateModal';
+import {
+  checkLatestRelease,
+  getInstalledVersion,
+  ReleaseUpdateInfo,
+} from '../../utils/updateChecker';
 
 const COUNTDOWN_DURATIONS: { label: string; value: CountdownDuration }[] = [
   { label: 'Instant (0s)', value: 0 },
@@ -87,6 +94,31 @@ export default function SettingsScreen() {
   const [medicalNotes, setMedicalNotes] = useState(profile.medical_notes || '');
   const [formError, setFormError] = useState<string | null>(null);
 
+  // App Version & GitHub Releases Update Checker State
+  const installedVersion = getInstalledVersion();
+  const [updateStatus, setUpdateStatus] = useState<
+    'idle' | 'checking' | 'up_to_date' | 'update_available' | 'error'
+  >('idle');
+  const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(null);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+
+  const handleCheckForUpdates = async () => {
+    if (updateStatus === 'checking') return;
+    setUpdateStatus('checking');
+    try {
+      const info = await checkLatestRelease();
+      setUpdateInfo(info);
+      if (info.hasUpdate) {
+        setUpdateStatus('update_available');
+        setIsUpdateModalOpen(true);
+      } else {
+        setUpdateStatus('up_to_date');
+      }
+    } catch {
+      setUpdateStatus('error');
+    }
+  };
+
   const mainScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const modalScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const messageCardYRef = useRef(0);
@@ -137,25 +169,20 @@ export default function SettingsScreen() {
       medical_notes: trimmedNotes || undefined,
     });
 
-    if (authUser) {
-      await updateAuthProfile({
+    await updateAuthProfile({
+      full_name: trimmedName,
+      phone_number: trimmedPhone || undefined,
+      blood_group: trimmedBlood || undefined,
+      medical_notes: trimmedNotes || undefined,
+    });
+
+    try {
+      await apiService.saveProfile({
         full_name: trimmedName,
         phone_number: trimmedPhone || undefined,
         blood_group: trimmedBlood || undefined,
         medical_notes: trimmedNotes || undefined,
       });
-    }
-
-    try {
-      await apiService.updateUserProfile(
-        {
-          full_name: trimmedName,
-          phone_number: trimmedPhone || undefined,
-          blood_group: trimmedBlood || undefined,
-          medical_notes: trimmedNotes || undefined,
-        },
-        authUser?.id ?? 1
-      );
     } catch {
       // Saved locally; backend sync will retry when online
     }
@@ -644,8 +671,117 @@ export default function SettingsScreen() {
           />
         </Card>
 
+        {/* ================================================================== */}
+        {/* 6. App Updates Card                                                */}
+        {/* ================================================================== */}
+        <View style={styles.sectionHeader}>
+          <Ionicons name="cloud-download-outline" size={18} color={themeColors.textSecondary} />
+          <Text style={[styles.sectionHeaderText, { color: themeColors.textSecondary }]}>
+            APP UPDATES
+          </Text>
+        </View>
+
+        <Card variant="navy" style={styles.updatesCard}>
+          <View style={styles.updatesHeaderRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.updatesTitle, { color: themeColors.textPrimary }]}>
+                App Version &amp; Updates
+              </Text>
+              <Text style={[styles.updatesVersionLabel, { color: themeColors.textSecondary }]}>
+                Installed Version: v{updateInfo?.currentVersion || installedVersion}
+              </Text>
+            </View>
+            <View style={[styles.updatesIconBox, { backgroundColor: 'rgba(220, 38, 38, 0.14)' }]}>
+              <Ionicons name="sparkles-outline" size={18} color={themeColors.emergencyPrimary} />
+            </View>
+          </View>
+
+          {/* Inline Check Status */}
+          {updateStatus === 'checking' && (
+            <View
+              style={[
+                styles.updatesStatusRow,
+                {
+                  backgroundColor: themeColors.cardBackground,
+                  borderColor: themeColors.cardBorderSubtle,
+                },
+              ]}
+            >
+              <ActivityIndicator size="small" color={themeColors.emergencyPrimary} />
+              <Text style={[styles.updatesStatusText, { color: themeColors.textSecondary }]}>
+                Checking GitHub Releases...
+              </Text>
+            </View>
+          )}
+
+          {updateStatus === 'up_to_date' && (
+            <View
+              style={[
+                styles.updatesStatusRow,
+                {
+                  backgroundColor: themeColors.cardBackground,
+                  borderColor: themeColors.cardBorderSubtle,
+                },
+              ]}
+            >
+              <Badge
+                label={`Up to date (v${updateInfo?.currentVersion || installedVersion})`}
+                variant="success"
+              />
+            </View>
+          )}
+
+          {updateStatus === 'update_available' && updateInfo && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setIsUpdateModalOpen(true)}
+              style={[
+                styles.updatesStatusRow,
+                {
+                  backgroundColor: themeColors.cardBackground,
+                  borderColor: themeColors.cardBorderSubtle,
+                },
+              ]}
+            >
+              <Badge
+                label={`Update available: v${updateInfo.latestVersion}`}
+                variant="danger"
+              />
+            </TouchableOpacity>
+          )}
+
+          {updateStatus === 'error' && (
+            <View
+              style={[
+                styles.updatesStatusRow,
+                {
+                  backgroundColor: themeColors.cardBackground,
+                  borderColor: 'rgba(245, 158, 11, 0.35)',
+                },
+              ]}
+            >
+              <Ionicons name="warning-outline" size={16} color={Colors.warning} />
+              <Text style={[styles.updatesWarningText, { color: Colors.warning }]}>
+                Could not reach GitHub — check your internet connection
+              </Text>
+            </View>
+          )}
+
+          <Button
+            title="Check for Updates"
+            variant="danger"
+            size="md"
+            loading={updateStatus === 'checking'}
+            disabled={updateStatus === 'checking'}
+            onPress={handleCheckForUpdates}
+            icon={<Ionicons name="refresh-outline" size={18} color={Colors.white} />}
+            style={styles.fullWidthCenteredBtn}
+            accessibilityLabel="Check for Updates"
+          />
+        </Card>
+
         <Text style={styles.footerNote}>
-          EmergencySOS Mobile App v1.0.0 • Active Personal Safety App
+          EmergencySOS Mobile App v{installedVersion} • Active Personal Safety App
         </Text>
       </ScrollView>
       </KeyboardAvoidingView>
@@ -761,6 +897,12 @@ export default function SettingsScreen() {
           </SafeAreaView>
         </View>
       </Modal>
+
+      <UpdateModal
+        visible={isUpdateModalOpen}
+        releaseInfo={updateInfo}
+        onClose={() => setIsUpdateModalOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -1142,6 +1284,54 @@ const styles = StyleSheet.create({
     color: Colors.slate400,
     marginTop: 1,
     lineHeight: 15,
+  },
+
+  // App Updates Card
+  updatesCard: {
+    padding: 16,
+    marginBottom: 16,
+  },
+  updatesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  updatesTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  updatesVersionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  updatesIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updatesStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 12,
+  },
+  updatesStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  updatesWarningText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
   },
 
   // Data Management Card

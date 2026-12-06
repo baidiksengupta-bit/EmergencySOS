@@ -13,6 +13,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AuthProvider } from '../src/context/AuthContext';
 import { SOSProvider } from '../src/context/SOSContext';
 import { registerBackgroundLocationTask } from '../src/tasks/backgroundLocationTask';
+import { UpdateModal } from '../components/UpdateModal';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -148,6 +149,7 @@ export default function RootLayout() {
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
               <Stack.Screen name="+not-found" options={{ title: 'Page Not Found' }} />
             </Stack>
+            <UpdateModal />
           </SOSProvider>
         </AuthProvider>
       </AppErrorBoundary>

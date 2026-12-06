@@ -140,18 +140,15 @@ export default function OnboardingScreen() {
         console.warn('[Onboarding] Local auth profile sync skipped:', authSyncErr);
       }
 
-      // 2. Sync user profile to FastAPI backend (best-effort if offline)
+      // 2. Sync user profile to FastAPI backend scoped by device_id (best-effort if offline)
       try {
-        await apiService.updateUserProfile(
-          {
-            full_name: cleanName,
-            phone_number: cleanPhone,
-            blood_group: cleanBlood || undefined,
-            allergies: cleanNotes || undefined,
-            medical_notes: combinedNotes || undefined,
-          },
-          user?.id ?? 1
-        );
+        await apiService.saveProfile({
+          full_name: cleanName,
+          phone_number: cleanPhone,
+          blood_group: cleanBlood || undefined,
+          allergies: cleanNotes || undefined,
+          medical_notes: combinedNotes || undefined,
+        });
       } catch (apiProfileErr) {
         console.warn('[Onboarding] Backend profile sync offline/skipped:', apiProfileErr);
       }
@@ -179,7 +176,7 @@ export default function OnboardingScreen() {
             phone_number: cleanContactPhone,
             relationship_label: cleanContactRel,
             is_primary: true,
-            user_id: user?.id ?? 1,
+            ...(user?.id && user.id > 0 ? { user_id: user.id } : {}),
           });
           if (created?.id) {
             remoteContactId = created.id;

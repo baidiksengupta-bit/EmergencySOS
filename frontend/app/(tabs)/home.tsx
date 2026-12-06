@@ -203,10 +203,9 @@ export default function HomeScreen() {
     };
   }, []);
 
-  // Preload backend contacts if authenticated and local context contacts are empty
+  // Preload device-isolated backend contacts if available
   useEffect(() => {
     const loadBackendContactsFallback = async () => {
-      if (!isAuthenticated && !user?.id) return;
       try {
         let deletedIds = new Set<number>();
         const rawDeleted = await AsyncStorage.getItem(STORAGE_DELETED_CONTACTS);
@@ -216,7 +215,7 @@ export default function HomeScreen() {
             deletedIds = new Set(parsed);
           }
         }
-        const data = await apiService.getContacts(user?.id);
+        const data = await apiService.getContacts(user?.id && user.id > 0 ? user.id : undefined);
         if (Array.isArray(data)) {
           setBackendContacts(data.filter((c) => !deletedIds.has(c.id)));
         }
@@ -543,7 +542,7 @@ export default function HomeScreen() {
 
     try {
       const backendCancelled = await apiService.triggerSOS({
-        user_id: targetUserId,
+        ...(user?.id && user.id > 0 ? { user_id: user.id } : {}),
         latitude: locLat,
         longitude: locLon,
         accuracy: locAcc ?? undefined,
@@ -700,7 +699,7 @@ export default function HomeScreen() {
           }
 
           const payload = {
-            user_id: targetUserId,
+            ...(user?.id && user.id > 0 ? { user_id: user.id } : {}),
             ...(liveSession?.session_id ? { live_session_id: liveSession.session_id } : {}),
             latitude: locLat,
             longitude: locLon,
