@@ -30,6 +30,11 @@ class AlertBase(BaseModel):
 
 class AlertCreate(AlertBase):
     user_id: Optional[int] = Field(None, description="User ID triggering the alert (auto-filled if authenticated)")
+    device_id: Optional[str] = Field(
+        None,
+        max_length=128,
+        description="Unique device identifier (UUID v4) for isolating alerts per device",
+    )
     live_session_id: Optional[str] = Field(
         None,
         max_length=64,
@@ -59,6 +64,7 @@ class AlertCancel(BaseModel):
 class AlertResponse(AlertBase):
     id: int
     user_id: int
+    device_id: Optional[str] = None
     status: AlertStatus
     notification_status: str = "PENDING"
     contacts_alerted_count: int = 0
@@ -105,3 +111,8 @@ class AlertBreadcrumbDetail(BaseModel):
 class AlertDetailResponse(AlertResponse):
     breadcrumbs: List[AlertBreadcrumbDetail] = []
     contacts_notified_count: int = 0
+
+
+class DeleteAlertsResponse(BaseModel):
+    status: str = "deleted"
+    deleted_count: int = 0

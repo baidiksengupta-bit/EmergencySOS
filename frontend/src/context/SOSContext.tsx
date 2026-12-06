@@ -19,6 +19,7 @@ import {
 import { apiService } from '../services/api';
 import { locationService } from '../services/location';
 import { THEME_PALETTES, ThemeColors } from '../constants/Colors';
+import { getDeviceId } from '../../utils/deviceId';
 
 interface SOSContextType {
   activeAlert: SOSAlert | null;
@@ -77,6 +78,7 @@ const SOSContext = createContext<SOSContextType | undefined>(undefined);
 const STORAGE_CONTACTS = '@emergencysos_contacts';
 export const STORAGE_DELETED_CONTACTS = '@emergencysos_deleted_contact_ids';
 const STORAGE_HISTORY = '@emergencysos_history';
+const STORAGE_PENDING_HISTORY_DELETE = '@emergencysos_pending_history_delete';
 const STORAGE_PROFILE = '@emergencysos_profile';
 const STORAGE_SETTINGS = '@emergencysos_settings';
 const STORAGE_ACTIVE_ALERT = '@emergencysos_active_alert';
@@ -171,6 +173,9 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const initializeData = async () => {
       try {
+        // Ensure every device generates and persists its own unique UUID v4 on first launch
+        await getDeviceId();
+
         const storedContacts = await AsyncStorage.getItem(STORAGE_CONTACTS);
         if (storedContacts) {
           try {
@@ -1133,14 +1138,41 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const refreshHistory = useCallback(
-    async (statusFilter?: AlertStatus, userId?: number): Promise<EmergencyHistoryItem[]> => {
+    async (statusFilter?: AlertStatus, _userId?: number): Promise<EmergencyHistoryItem[]> => {
+      const deviceId = await getDeviceId();
+
+      let pendingDeleteCutoff: string | null = null;
+      try {
+        pendingDeleteCutoff = await AsyncStorage.getItem(STORAGE_PENDING_HISTORY_DELETE);
+      } catch {
+        pendingDeleteCutoff = null;
+      }
+
+      // Retry any offline pending clear-history request before fetching fresh records
+      if (pendingDeleteCutoff) {
+        try {
+          await apiService.deleteAllAlerts(deviceId, pendingDeleteCutoff);
+          await AsyncStorage.removeItem(STORAGE_PENDING_HISTORY_DELETE);
+          pendingDeleteCutoff = null;
+        } catch (retryErr) {
+          console.warn('[SOSContext] Pending backend history deletion still offline:', retryErr);
+        }
+      }
+
+      const cutoffMs = pendingDeleteCutoff ? new Date(pendingDeleteCutoff).getTime() : null;
+      const isAllowedAfterPendingDelete = (timestamp: string): boolean => {
+        if (cutoffMs == null || isNaN(cutoffMs)) return true;
+        const itemMs = new Date(timestamp).getTime();
+        return !isNaN(itemMs) && itemMs > cutoffMs;
+      };
+
       let localSnapshot: EmergencyHistoryItem[] = [];
       try {
         const raw = await AsyncStorage.getItem(STORAGE_HISTORY);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            localSnapshot = parsed;
+            localSnapshot = parsed.filter((item) => isAllowedAfterPendingDelete(item?.timestamp));
           }
         }
       } catch {
@@ -1149,11 +1181,13 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       try {
         const backendAlerts = await apiService.getHistory({
-          user_id: userId ?? 1,
+          device_id: deviceId,
           status_filter: statusFilter,
         });
         if (Array.isArray(backendAlerts)) {
-          const mappedBackendItems = backendAlerts.map(mapAlertToHistoryItem);
+          const mappedBackendItems = backendAlerts
+            .map(mapAlertToHistoryItem)
+            .filter((item) => isAllowedAfterPendingDelete(item.timestamp));
           const merged = mergeHistoryItems(mappedBackendItems, localSnapshot);
           setHistory(merged);
           try {
@@ -1165,24 +1199,34 @@ export const SOSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('Backend history fetch unreachable, using local session history:', err);
       }
 
-      if (localSnapshot.length > 0) {
-        const sortedLocal = [...localSnapshot].sort(
-          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-        );
-        setHistory(sortedLocal);
-        return sortedLocal;
-      }
-      return localSnapshot;
+      const sortedLocal = [...localSnapshot].sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      setHistory(sortedLocal);
+      return sortedLocal;
     },
     []
   );
 
   const clearHistory = useCallback(async () => {
+    const deleteCutoff = new Date().toISOString();
+
+    // Immediately clear React state & AsyncStorage cache so UI reflects 0 incidents right away
     setHistory([]);
     try {
       await AsyncStorage.setItem(STORAGE_HISTORY, JSON.stringify([]));
+      await AsyncStorage.setItem(STORAGE_PENDING_HISTORY_DELETE, deleteCutoff);
     } catch (err) {
-      console.warn('[SOSContext] Failed clearing history:', err);
+      console.warn('[SOSContext] Failed updating local history cache during clear:', err);
+    }
+
+    try {
+      const deviceId = await getDeviceId();
+      await apiService.deleteAllAlerts(deviceId);
+      await AsyncStorage.removeItem(STORAGE_PENDING_HISTORY_DELETE);
+    } catch (err) {
+      // Keep STORAGE_PENDING_HISTORY_DELETE set so old alerts never reappear while offline
+      console.warn('[SOSContext] Backend delete failed/offline; queued pending delete for next sync:', err);
     }
   }, []);
 

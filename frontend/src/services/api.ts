@@ -9,6 +9,7 @@ import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Config } from '../constants/Config';
 import { EmergencyContact, SOSAlert, AlertStatus } from '../types';
+import { getDeviceId } from '../../utils/deviceId';
 
 export interface HealthCheckResponse {
   status: string;
@@ -16,12 +17,19 @@ export interface HealthCheckResponse {
 }
 
 export interface HistoryQueryParams {
+  device_id?: string;
   user_id?: number;
   status_filter?: AlertStatus;
 }
 
+export interface DeleteAlertsResponse {
+  status: string;
+  deleted_count: number;
+}
+
 export interface AlertCreatePayload {
   user_id?: number;
+  device_id?: string;
   latitude: number;
   longitude: number;
   accuracy?: number;
@@ -318,12 +326,16 @@ export const apiService = {
 
   // SOS Alert operations
   /**
-   * Trigger SOS alert: Calls POST /api/v1/sos/trigger
+   * Trigger SOS alert: Calls POST /api/v1/sos/trigger with device_id attached
    * Request body matches backend AlertCreate schema
    * Returns AlertResponse (SOSAlert)
    */
   triggerSOS: async (payload: AlertCreatePayload): Promise<SOSAlert> => {
-    const response = await apiClient.post<SOSAlert>('/sos/trigger', payload);
+    const deviceId = payload.device_id || (await getDeviceId());
+    const response = await apiClient.post<SOSAlert>('/sos/trigger', {
+      ...payload,
+      device_id: deviceId,
+    });
     return response.data;
   },
 
@@ -381,8 +393,12 @@ export const apiService = {
    * Returns Optional[AlertResponse]
    */
   getActiveAlert: async (userId?: number): Promise<SOSAlert | null> => {
+    const deviceId = await getDeviceId();
     const response = await apiClient.get<SOSAlert | null>(`/sos/active`, {
-      params: userId ? { user_id: userId } : undefined,
+      params: {
+        device_id: deviceId,
+        ...(userId ? { user_id: userId } : {}),
+      },
     });
     return response.data;
   },
@@ -396,9 +412,11 @@ export const apiService = {
     alertId: number,
     payload?: AlertCancelPayload
   ): Promise<SOSAlert> => {
+    const deviceId = await getDeviceId();
     const response = await apiClient.patch<SOSAlert>(
       `/sos/${alertId}/cancel`,
-      payload || { reason: 'Cancelled by user' }
+      payload || { reason: 'Cancelled by user' },
+      { params: { device_id: deviceId } }
     );
     return response.data;
   },
@@ -418,15 +436,15 @@ export const apiService = {
   },
 
   /**
-   * Fetch emergency history: Calls GET /api/v1/sos/history
-   * Optional query params: user_id, status_filter (TRIGGERED, CANCELLED, RESOLVED)
-   * Returns List[AlertResponse] (SOSAlert[])
+   * Fetch emergency history: Calls GET /api/v1/alerts?device_id=<id>
+   * Strictly filters alerts by this device's permanent UUID v4.
    */
   getHistory: async (params?: HistoryQueryParams): Promise<SOSAlert[]> => {
     try {
-      const response = await apiClient.get<SOSAlert[]>('/sos/history', {
+      const deviceId = params?.device_id || (await getDeviceId());
+      const response = await apiClient.get<SOSAlert[]>('/alerts', {
         params: {
-          ...(params?.user_id ? { user_id: params.user_id } : {}),
+          device_id: deviceId,
           ...(params?.status_filter ? { status_filter: params.status_filter } : {}),
         },
       });
@@ -437,6 +455,37 @@ export const apiService = {
       }
       throw err;
     }
+  },
+
+  /**
+   * Delete all alerts for this device_id: Calls DELETE /api/v1/alerts?device_id=<id>
+   */
+  deleteAllAlerts: async (
+    deviceId?: string,
+    before?: string
+  ): Promise<DeleteAlertsResponse> => {
+    const targetDeviceId = deviceId || (await getDeviceId());
+    const response = await apiClient.delete<DeleteAlertsResponse>('/alerts', {
+      params: {
+        device_id: targetDeviceId,
+        ...(before ? { before } : {}),
+      },
+    });
+    return response.data;
+  },
+
+  /**
+   * Delete a single alert for this device_id: Calls DELETE /api/v1/alerts/{alertId}?device_id=<id>
+   */
+  deleteAlert: async (
+    alertId: number,
+    deviceId?: string
+  ): Promise<DeleteAlertsResponse> => {
+    const targetDeviceId = deviceId || (await getDeviceId());
+    const response = await apiClient.delete<DeleteAlertsResponse>(`/alerts/${alertId}`, {
+      params: { device_id: targetDeviceId },
+    });
+    return response.data;
   },
 
   // Emergency Contacts operations

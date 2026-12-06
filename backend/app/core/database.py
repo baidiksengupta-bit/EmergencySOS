@@ -5,7 +5,7 @@ Supports Neon PostgreSQL (psycopg3 / psycopg2) and SQLite out of the box for Fas
 
 import importlib.util
 import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from app.core.config import settings
 
@@ -59,6 +59,26 @@ engine = create_engine(
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
+
+
+def run_startup_migrations(target_engine=engine) -> None:
+    """
+    Apply lightweight, idempotent schema migrations so existing SQLite and
+    Neon PostgreSQL databases safely gain new nullable columns on startup.
+    """
+    with target_engine.begin() as conn:
+        inspector = inspect(conn)
+        if not inspector.has_table("sos_alerts"):
+            return
+
+        existing_columns = {col["name"] for col in inspector.get_columns("sos_alerts")}
+        if target_engine.dialect.name == "postgresql":
+            conn.execute(text("ALTER TABLE sos_alerts ADD COLUMN IF NOT EXISTS device_id VARCHAR(128);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sos_alerts_device_id ON sos_alerts (device_id);"))
+        else:
+            if "device_id" not in existing_columns:
+                conn.execute(text("ALTER TABLE sos_alerts ADD COLUMN device_id VARCHAR(128);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sos_alerts_device_id ON sos_alerts (device_id);"))
 
 
 def get_db():

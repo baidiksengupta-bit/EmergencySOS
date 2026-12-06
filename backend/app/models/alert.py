@@ -24,6 +24,7 @@ class SOSAlert(Base, TimestampMixin):
         nullable=False,
         index=True,
     )
+    device_id = Column(String(128), nullable=True, index=True)
     status = Column(
         Enum(AlertStatus),
         default=AlertStatus.TRIGGERED,

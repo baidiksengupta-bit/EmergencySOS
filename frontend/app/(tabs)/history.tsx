@@ -275,12 +275,12 @@ export default function HistoryScreen() {
 
   const confirmClearHistory = useCallback(() => {
     Alert.alert(
-      'Clear Alert History?',
-      'Are you sure you want to clear all local alert records from this device? This action cannot be undone.',
+      'Clear Alert History',
+      'Delete all alert records on this device?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Clear All',
+          text: 'Delete',
           style: 'destructive',
           onPress: async () => {
             await clearHistory();
